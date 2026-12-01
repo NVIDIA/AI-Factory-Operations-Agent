@@ -68,57 +68,120 @@ function renderInline(line: string): string {
   return s.replace(/\u0000(\d+)\u0000/g, (_, idx: string) => tokens[Number(idx)] || "");
 }
 
+function splitTableCells(line: string): string[] {
+  return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+}
+
+function isTableSeparator(line: string): boolean {
+  return /^\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/.test(line.trim());
+}
+
 function markdownToHtmlDoc(title: string, mdFilename: string, publicBase: string, md: string): string {
   const lines = md.split(/\r?\n/);
   const out: string[] = [];
-  let inUl = false;
-  let inCode = false;
-  const closeUl = () => {
-    if (inUl) {
-      out.push("</ul>");
-      inUl = false;
-    }
-  };
-  for (const line of lines) {
-    if (line.trim().startsWith("```")) {
-      closeUl();
-      out.push(inCode ? "</pre>" : "<pre>");
-      inCode = !inCode;
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (!trimmed) {
+      i++;
       continue;
     }
-    if (inCode) {
-      out.push(escapeHtml(line) + "\n");
+    if (trimmed.startsWith("```")) {
+      const codeLines: string[] = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith("```")) {
+        codeLines.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length) i++;
+      out.push(`<pre><code>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
+      continue;
+    }
+    if (trimmed.includes("|") && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
+      const headers = splitTableCells(line);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && lines[i].trim().includes("|") && !lines[i].trim().startsWith("```")) {
+        rows.push(splitTableCells(lines[i]));
+        i++;
+      }
+      const thead = `<tr>${headers.map((h) => `<th>${renderInline(h)}</th>`).join("")}</tr>`;
+      const tbody = rows.map((r) => `<tr>${r.map((c) => `<td>${renderInline(c)}</td>`).join("")}</tr>`).join("");
+      out.push(`<table><thead>${thead}</thead><tbody>${tbody}</tbody></table>`);
       continue;
     }
     const h = line.match(/^(#{1,4})\s+(.*)$/);
     if (h) {
-      closeUl();
       out.push(`<h${h[1].length}>${renderInline(h[2])}</h${h[1].length}>`);
-    } else if (/^\s*[-*]\s+/.test(line)) {
-      if (!inUl) {
-        out.push("<ul>");
-        inUl = true;
-      }
-      out.push(`<li>${renderInline(line.replace(/^\s*[-*]\s+/, ""))}</li>`);
-    } else if (line.trim() === "---") {
-      closeUl();
-      out.push("<hr/>");
-    } else if (!line.trim()) {
-      closeUl();
-    } else {
-      closeUl();
-      out.push(`<p>${renderInline(line)}</p>`);
+      i++;
+      continue;
     }
+    if (/^>\s?/.test(trimmed)) {
+      const quoteLines: string[] = [];
+      while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+        quoteLines.push(renderInline(lines[i].trim().replace(/^>\s?/, "")));
+        i++;
+      }
+      out.push(`<blockquote>${quoteLines.join("<br/>")}</blockquote>`);
+      continue;
+    }
+    if (/^-{3,}$/.test(trimmed)) {
+      out.push("<hr/>");
+      i++;
+      continue;
+    }
+    if (/^\s*[-*•]\s+/.test(line)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
+        items.push(`<li>${renderInline(lines[i].replace(/^\s*[-*•]\s+/, ""))}</li>`);
+        i++;
+      }
+      out.push(`<ul>${items.join("")}</ul>`);
+      continue;
+    }
+    if (/^\s*\d+\.\s+/.test(line)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        items.push(`<li>${renderInline(lines[i].replace(/^\s*\d+\.\s+/, ""))}</li>`);
+        i++;
+      }
+      out.push(`<ol>${items.join("")}</ol>`);
+      continue;
+    }
+    const para: string[] = [renderInline(line)];
+    i++;
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !lines[i].trim().startsWith("```") &&
+      !/^#{1,4}\s+/.test(lines[i]) &&
+      !/^>\s?/.test(lines[i].trim()) &&
+      !/^\s*[-*•]\s+/.test(lines[i]) &&
+      !/^\s*\d+\.\s+/.test(lines[i]) &&
+      !/^-{3,}$/.test(lines[i].trim()) &&
+      !(lines[i].includes("|") && i + 1 < lines.length && isTableSeparator(lines[i + 1]))
+    ) {
+      para.push(renderInline(lines[i]));
+      i++;
+    }
+    out.push(`<p>${para.join("<br/>")}</p>`);
   }
-  closeUl();
-  if (inCode) out.push("</pre>");
+
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
 <style>
-body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:980px;margin:2rem auto;padding:0 1.2rem;line-height:1.6;color:#1f2937}
-h1,h2,h3,h4{color:#111827;border-bottom:1px solid #e5e7eb;padding-bottom:.25rem}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:1040px;margin:2rem auto;padding:0 1.4rem;line-height:1.65;color:#1f2937}
+h1,h2,h3,h4{color:#111827;border-bottom:1px solid #e5e7eb;padding-bottom:.25rem;margin-top:1.5rem}
 code{background:#f3f4f6;padding:.12rem .35rem;border-radius:4px;font-size:.9em}
 pre{background:#111827;color:#f9fafb;padding:1rem;border-radius:8px;overflow:auto}
+pre code{background:transparent;padding:0}
+blockquote{margin:1rem 0;padding:.6rem 1rem;border-left:4px solid #3b82f6;background:#eff6ff;color:#1e3a8a;border-radius:0 6px 6px 0}
+table{border-collapse:collapse;width:100%;margin:1rem 0;font-size:.94em}
+th,td{border:1px solid #d1d5db;padding:.5rem .75rem;text-align:left;vertical-align:top}
+th{background:#f3f4f6;font-weight:600;color:#111827}
+tbody tr:nth-child(even){background:#f9fafb}
 a{color:#0f62fe}
 .meta{background:#f0fdf4;border:1px solid #bbf7d0;padding:.8rem 1rem;border-radius:8px;margin-bottom:1.2rem}
 </style></head><body>

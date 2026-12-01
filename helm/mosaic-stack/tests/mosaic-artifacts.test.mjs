@@ -78,7 +78,7 @@ test("mosaic-artifacts writes sanitized text/binary artifacts, renders Markdown 
   const writeRes = await tools.get("artifact_write").execute("call-1", {
     filename: "../cluster-health_prod_2026-12-01.md",
     title: "Weekly Cluster Health",
-    content: "# Health\n- Dashboard: http://10.0.0.5:30080/d/abc\n",
+    content: "# Health\n\n| Node | Status |\n|---|---|\n| gpu-01 | Ready |\n\n> Note: Metrics API unavailable\n\n- Dashboard: http://10.0.0.5:30080/d/abc\n",
   });
   const written = JSON.parse(writeRes.content[0].text);
   assert.equal(written.saved, true);
@@ -90,6 +90,10 @@ test("mosaic-artifacts writes sanitized text/binary artifacts, renders Markdown 
   const savedMd = readFileSync(join(dir, "artifacts", written.filename), "utf8");
   assert.match(savedMd, /http:\/\/proxy\.example:13080\/d\/abc/);
   assert.doesNotMatch(savedMd, /10\.0\.0\.5:30080/);
+  const savedHtml = readFileSync(join(dir, "artifacts", written.previewFilename), "utf8");
+  assert.match(savedHtml, /<table><thead><tr><th>Node<\/th><th>Status<\/th><\/tr><\/thead>/);
+  assert.match(savedHtml, /<blockquote>Note: Metrics API unavailable<\/blockquote>/);
+  assert.doesNotMatch(savedHtml, /<p>\|/);
 
   const csvRes = await tools.get("artifact_write").execute("call-2", {
     filename: "nodes.csv",
