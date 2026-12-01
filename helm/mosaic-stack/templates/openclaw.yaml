@@ -149,6 +149,7 @@ spec:
                 /home/node/.openclaw/extensions/grafana \
                 /home/node/.openclaw/extensions/iraop \
                 /home/node/.openclaw/extensions/kubernetes \
+                /home/node/.openclaw/extensions/msteams-graph \
                 /home/node/.openclaw/extensions/observability \
                 /home/node/.openclaw/extensions/remote-ssh \
                 /home/node/.openclaw/extensions/slurm \
@@ -201,6 +202,9 @@ spec:
               {{- if .Values.modules.diagnostics.enabled }}
               mkdir -p /home/node/.openclaw/workspace/skills/hardware-agent
               mkdir -p /home/node/.openclaw/extensions/diagnostic-agent
+              {{- end }}
+              {{- if .Values.openclaw.msteamsGraph.enabled }}
+              mkdir -p /home/node/.openclaw/extensions/msteams-graph /home/node/.openclaw/state
               {{- end }}
               {{- if eq (include "mosaic-stack.bcmEnabled" .) "true" }}
               mkdir -p /home/node/.openclaw/workspace/skills/bcm
@@ -274,6 +278,13 @@ spec:
               cp /seed/diagnostic-agent.index.ts /home/node/.openclaw/extensions/diagnostic-agent/index.ts
               cp /seed/diagnostic-agent.openclaw.plugin.json /home/node/.openclaw/extensions/diagnostic-agent/openclaw.plugin.json
               cp /seed/diagnostic-agent.package.json /home/node/.openclaw/extensions/diagnostic-agent/package.json
+              {{- end }}
+              {{- if .Values.openclaw.msteamsGraph.enabled }}
+              cp /seed/msteams-graph.index.ts /home/node/.openclaw/extensions/msteams-graph/index.ts
+              cp /seed/msteams-graph.format.ts /home/node/.openclaw/extensions/msteams-graph/format.ts
+              cp /seed/msteams-graph.graph.ts /home/node/.openclaw/extensions/msteams-graph/graph.ts
+              cp /seed/msteams-graph.openclaw.plugin.json /home/node/.openclaw/extensions/msteams-graph/openclaw.plugin.json
+              cp /seed/msteams-graph.package.json /home/node/.openclaw/extensions/msteams-graph/package.json
               {{- end }}
               {{- if eq (include "mosaic-stack.bcmEnabled" .) "true" }}
               cp /seed/bcm.SKILL.md /home/node/.openclaw/workspace/skills/bcm/SKILL.md
@@ -605,6 +616,13 @@ spec:
             {{- else if and (eq .Values.llm.mode "external") .Values.llm.external.caCertificateSecret }}
             - name: NODE_EXTRA_CA_CERTS
               value: /etc/llm-ca/ca.crt
+            {{- end }}
+            {{- if .Values.openclaw.msteamsGraph.enabled }}
+            - name: MOSAIC_TEAMS_GRAPH_CREDENTIALS_JSON
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.openclaw.msteamsGraph.existingSecret | quote }}
+                  key: {{ .Values.openclaw.msteamsGraph.credentialsKey | quote }}
             {{- end }}
             {{- if .Values.openclaw.slack.enabled }}
             - name: SLACK_BOT_TOKEN

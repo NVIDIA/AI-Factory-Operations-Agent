@@ -160,4 +160,16 @@ data:
   grafana.package.json: |-
 {{ .Files.Get "files/openclaw-seed/extensions/grafana/package.json" | indent 4 }}
   {{- end }}
+  {{- if .Values.openclaw.msteamsGraph.enabled }}
+  msteams-graph.index.ts: |-
+{{ .Files.Get "files/openclaw-seed/extensions/msteams-graph/index.ts" | indent 4 }}
+  msteams-graph.format.ts: |-
+{{ .Files.Get "files/openclaw-seed/extensions/msteams-graph/format.ts" | indent 4 }}
+  msteams-graph.graph.ts: |-
+{{ .Files.Get "files/openclaw-seed/extensions/msteams-graph/graph.ts" | indent 4 }}
+  msteams-graph.openclaw.plugin.json: |-
+{{ .Files.Get "files/openclaw-seed/extensions/msteams-graph/openclaw.plugin.json" | indent 4 }}
+  msteams-graph.package.json: |-
+{{ .Files.Get "files/openclaw-seed/extensions/msteams-graph/package.json" | indent 4 }}
+  {{- end }}
 {{- end }}

@@ -37,6 +37,23 @@
 {{- if not (has .Values.llm.mode (list "external" "vllm")) -}}
 {{- fail "llm.mode must be one of: external, vllm" -}}
 {{- end -}}
+{{- if .Values.openclaw.msteamsGraph.enabled -}}
+{{- if not (and .Values.modules.execution.enabled .Values.openclaw.enabled) -}}
+{{- fail "openclaw.msteamsGraph.enabled requires modules.execution.enabled and openclaw.enabled" -}}
+{{- end -}}
+{{- if or (not .Values.openclaw.msteamsGraph.existingSecret) (not .Values.openclaw.msteamsGraph.credentialsKey) -}}
+{{- fail "openclaw.msteamsGraph.existingSecret and credentialsKey are required when msteamsGraph is enabled" -}}
+{{- end -}}
+{{- if not (regexMatch "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" (default "" .Values.openclaw.msteamsGraph.senderId)) -}}
+{{- fail "openclaw.msteamsGraph.senderId must be a Microsoft Entra object ID (GUID)" -}}
+{{- end -}}
+{{- if not .Values.openclaw.msteamsGraph.senderUpn -}}
+{{- fail "openclaw.msteamsGraph.senderUpn is required when msteamsGraph is enabled" -}}
+{{- end -}}
+{{- if empty .Values.openclaw.msteamsGraph.accounts -}}
+{{- fail "openclaw.msteamsGraph.accounts must define at least one Teams chat account" -}}
+{{- end -}}
+{{- end -}}
 {{- if not (has .Values.modules.slurm.backend (list "auto" "vanilla" "bcm")) -}}
 {{- fail "modules.slurm.backend must be one of: auto, vanilla, bcm" -}}
 {{- end -}}

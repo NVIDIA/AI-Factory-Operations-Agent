@@ -392,6 +392,31 @@ helm upgrade aifoa "$MOSAIC_CHART" \
   --timeout 12m
 ```
 
+### Microsoft Teams (Delegated Graph Polling)
+
+Teams is optional and can be enabled via the chart's native OpenClaw `msteams-graph` channel plugin (`extensions/msteams-graph/`). It polls Microsoft Graph purely outbound using a delegated service-account Secret (`MOSAIC_TEAMS_GRAPH_CREDENTIALS_JSON`)—no Azure Bot Framework registration, Teams app sideloading, or public inbound HTTPS webhook is required.
+
+It supports multi-account allowlisted 1:1 DMs and group chats (with structured `@mention` and verified quoted replies), renders Markdown (including tables) as escaped HTML, and integrates directly with OpenClaw's native `cron` announce delivery and `message` routing. Use `utils/teams_graph_probe` to discover and verify chat IDs and member Entra object IDs before enabling:
+
+```yaml
+openclaw:
+  msteamsGraph:
+    enabled: true
+    existingSecret: mosaic-teams-graph
+    credentialsKey: credentials.json
+    defaultAccount: group
+    senderId: "<service-account-entra-guid>"
+    senderUpn: "svc-mosaic@example.com"
+    accounts:
+      group:
+        chatId: "19:<group-chat-id>@thread.v2"
+        chatType: group
+        allowedUserIds:
+          - "<operator-entra-guid>"
+        requireMention: true
+        allowQuotedReplies: true
+```
+
 ### Access Modes
 
 Enable guarded write operations with the Edit module:
