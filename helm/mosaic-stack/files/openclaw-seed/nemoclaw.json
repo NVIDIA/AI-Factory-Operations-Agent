@@ -265,6 +265,7 @@
           "editEnabled": {{ .Values.modules.edit.enabled }},
           "artifactEnabled": {{ .Values.modules.artifacts.enabled }},
           "scheduleEnabled": {{ .Values.modules.scheduling.enabled }},
+          "scheduleAllowWebUi": {{ .Values.modules.scheduling.allowWebUi }},
           "scheduleAllowedUserIds": {{ .Values.modules.scheduling.allowedUserIds | toJson }},
           "hitl": {{ .Values.modules.edit.hitl }},
           "approvalTimeoutMs": {{ .Values.modules.edit.approvalTimeoutMs }},

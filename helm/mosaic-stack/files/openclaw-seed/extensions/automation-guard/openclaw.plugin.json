@@ -19,6 +19,9 @@
       "scheduleEnabled": {
         "type": "boolean"
       },
+      "scheduleAllowWebUi": {
+        "type": "boolean"
+      },
       "scheduleAllowedUserIds": {
         "type": "array",
         "items": { "type": "string" }

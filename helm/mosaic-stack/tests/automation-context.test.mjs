@@ -12,8 +12,12 @@ import {
   contextAllowsMutation,
   contextAllowsSchedule,
   contextSkipsApproval,
+  evaluateToolPolicy,
+  formatRuntimeCapabilitiesContext,
+  isInfraMutatingTool,
   isReadonlyAutomationSession,
   isScheduledCronSession,
+  isWorkspaceWriteTool,
   requestIdentityApproval,
   readonlyAutomationSource,
   runAccessIdentity,
@@ -172,13 +176,26 @@ test("classifies artifact and schedule tools in dedicated scopes without looseni
   assert.equal(toolAccess("artifact_write"), "artifact");
   assert.equal(toolAccess("artifact_list"), "artifact");
   assert.equal(toolAccess("cron"), "schedule");
-  assert.equal(toolRequiresEdit("artifact_write"), true);
-  assert.equal(toolRequiresEdit("cron"), true);
+  assert.equal(toolRequiresEdit("artifact_write"), false);
+  assert.equal(toolRequiresEdit("cron"), false);
   assert.equal(toolAccess("run_kubectl_admin"), "edit");
+  assert.equal(toolRequiresEdit("run_kubectl_admin"), true);
+  assert.equal(toolRequiresEdit("write"), true);
+
+  // Explicitly separates infrastructure mutations from sandbox workspace file writes
+  assert.equal(isInfraMutatingTool("run_kubectl_admin"), true);
+  assert.equal(isInfraMutatingTool("run_remote_ssh", { argv: ["reboot"] }), true);
+  assert.equal(isInfraMutatingTool("run_remote_ssh", { argv: ["ipmitool", "mc", "info"] }), false);
+  assert.equal(isInfraMutatingTool("write"), false);
+  assert.equal(isWorkspaceWriteTool("write"), true);
+  assert.equal(isWorkspaceWriteTool("edit"), true);
+  assert.equal(isWorkspaceWriteTool("apply_patch"), true);
+  assert.equal(isWorkspaceWriteTool("run_kubectl_admin"), false);
 
   assert.equal(isScheduledCronSession("agent:default:cron:job-1:run:abc"), true);
   assert.equal(isScheduledCronSession("agent:default:interactive"), false);
 
+  // Authorized IM operator
   const opRun = { runId: "run-sched-op", sessionKey: "agent:default:msteams-graph:group" };
   setRunAccess(opRun.runId, { mode: "view", provider: "msteams-graph", senderId: "User-Guid-1" });
   assert.equal(contextAllowsSchedule(false, ["user-guid-1"], opRun), false);
@@ -193,4 +210,32 @@ test("classifies artifact and schedule tools in dedicated scopes without looseni
     false,
   );
   clearRunAccess(opRun.runId);
+
+  // Fail closed when an IM channel run lacks a verified senderId and allowlist is set
+  const missingSenderIm = { runId: "run-im-no-sender", sessionKey: "agent:default:msteams-graph:group" };
+  setRunAccess(missingSenderIm.runId, { mode: "view", provider: "msteams-graph" });
+  assert.equal(contextAllowsSchedule(true, ["user-guid-1"], missingSenderIm), false);
+  clearRunAccess(missingSenderIm.runId);
+  assert.equal(contextAllowsSchedule(true, ["user-guid-1"], { sessionKey: "agent:default:slack:group:C123" }), false);
+
+  // Interactive Web UI sessions respect explicit allowWebUi toggle
+  const webCtx = { sessionKey: "agent:default:interactive" };
+  assert.equal(contextAllowsSchedule(true, ["user-guid-1"], webCtx, { allowWebUi: true }), true);
+  assert.equal(contextAllowsSchedule(true, ["user-guid-1"], webCtx, { allowWebUi: false }), false);
+
+  // Single-source-of-truth evaluateToolPolicy & unified runtime capabilities header
+  const policy = {
+    editEnabled: false,
+    artifactEnabled: true,
+    scheduleEnabled: true,
+    scheduleAllowedUserIds: ["user-guid-1"],
+    scheduleAllowWebUi: true,
+  };
+  assert.deepEqual(evaluateToolPolicy(policy, "artifact_write", {}, webCtx), { decision: "allow", access: "artifact" });
+  const writeDenied = evaluateToolPolicy(policy, "write", {}, webCtx);
+  assert.equal(writeDenied.decision, "block");
+  assert.match(writeDenied.reason, /artifact_write/);
+  const capsHeader = formatRuntimeCapabilitiesContext(policy, webCtx);
+  assert.match(capsHeader, /ai_factory_operations_agent_access_mode=view/);
+  assert.match(capsHeader, /ai_factory_operations_agent_capabilities=read,artifact,schedule/);
 });

@@ -155,31 +155,47 @@ test("automation-guard enforces scoped artifact and schedule permissions without
   });
 
   const beforePrompt = (ctx) => {
-    for (const fn of hooksMap.get("before_prompt_build") || []) fn({}, ctx);
+    let out;
+    for (const fn of hooksMap.get("before_prompt_build") || []) out = fn({}, ctx) ?? out;
+    return out;
   };
   const endRun = (ctx) => {
     for (const fn of hooksMap.get("agent_end") || []) fn({}, ctx);
   };
 
-  // Authorized Teams user in View mode: artifact + cron allowed, infra write blocked
+  // Authorized Teams user in View mode: unified Runtime Context declares read,artifact,schedule
   const authCtx = { runId: "r-auth", channel: "msteams-graph", senderId: "allowed-user-guid", sessionKey: "agent:default:msteams-graph:group" };
-  beforePrompt(authCtx);
+  const authPrompt = beforePrompt(authCtx);
+  assert.match(authPrompt?.prependContext || "", /ai_factory_operations_agent_access_mode=view/);
+  assert.match(authPrompt?.prependContext || "", /ai_factory_operations_agent_capabilities=read,artifact,schedule/);
   assert.equal(await policy.evaluate({ toolName: "artifact_write", params: {} }, authCtx), undefined);
   assert.equal(await policy.evaluate({ toolName: "cron", params: {} }, authCtx), undefined);
   assert.equal((await policy.evaluate({ toolName: "run_kubectl_admin", params: {} }, authCtx))?.block, true);
-  assert.equal((await policy.evaluate({ toolName: "write", params: {} }, authCtx))?.block, true);
+  const writeBlock = await policy.evaluate({ toolName: "write", params: {} }, authCtx);
+  assert.equal(writeBlock?.block, true);
+  assert.match(writeBlock?.blockReason || "", /artifact_write/);
   endRun(authCtx);
 
-  // Unauthorized sender: artifact allowed, cron blocked
+  // Unauthorized sender: Runtime Context omits schedule; artifact allowed, cron blocked
   const unauthCtx = { runId: "r-unauth", channel: "msteams-graph", senderId: "other-user-guid", sessionKey: "agent:default:msteams-graph:group" };
-  beforePrompt(unauthCtx);
+  const unauthPrompt = beforePrompt(unauthCtx);
+  assert.match(unauthPrompt?.prependContext || "", /ai_factory_operations_agent_capabilities=read,artifact$/m);
   assert.equal(await policy.evaluate({ toolName: "artifact_write", params: {} }, unauthCtx), undefined);
   assert.equal((await policy.evaluate({ toolName: "cron", params: {} }, unauthCtx))?.block, true);
   endRun(unauthCtx);
 
+  // IM channel without senderId: fails closed on schedule
+  const noSenderCtx = { runId: "r-nosender", channel: "msteams-graph", sessionKey: "agent:default:msteams-graph:group" };
+  beforePrompt(noSenderCtx);
+  assert.equal((await policy.evaluate({ toolName: "cron", params: {} }, noSenderCtx))?.block, true);
+  endRun(noSenderCtx);
+
   // Nested scheduled cron run: artifact allowed, recursive cron & infra write blocked
   const cronCtx = { runId: "r-cron", sessionKey: "agent:default:cron:weekly:run:1" };
+  const cronPrompt = beforePrompt(cronCtx);
+  assert.match(cronPrompt?.prependContext || "", /ai_factory_operations_agent_capabilities=read,artifact$/m);
   assert.equal(await policy.evaluate({ toolName: "artifact_write", params: {} }, cronCtx), undefined);
   assert.equal((await policy.evaluate({ toolName: "cron", params: {} }, cronCtx))?.block, true);
   assert.equal((await policy.evaluate({ toolName: "run_kubectl_admin", params: {} }, cronCtx))?.block, true);
+  endRun(cronCtx);
 });

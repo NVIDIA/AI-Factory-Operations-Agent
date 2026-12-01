@@ -98,6 +98,8 @@ modules:
   scheduling:
     # Opt-in OpenClaw native cron scheduler (isolated runs inherit read + artifact scope only).
     enabled: false
+    # Allow interactive Web UI sessions without IM senderId when allowedUserIds is set.
+    allowWebUi: true
     allowedUserIds: []
   edit:
     enabled: false

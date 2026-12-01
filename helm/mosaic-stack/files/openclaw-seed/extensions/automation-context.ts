@@ -4,7 +4,9 @@
 import { isAllowedDiagnosticArgv } from "./diagnostic-policy.ts";
 
 const AUTOMATION_SESSION = /(?:^|:)mosaic-automation-(cluster-monitor|alert)-[a-z0-9][a-z0-9_-]*(?::|$)/i;
+const IM_CHANNEL_SESSION = /(?:^|:)(?:slack|feishu|msteams|msteams-graph)(?::|$)/i;
 
+// Scoped non-infrastructure capabilities decoupled from infrastructure Edit mode.
 const ARTIFACT_TOOLS = new Set([
   "artifact_list",
   "artifact_write",
@@ -14,13 +16,20 @@ const SCHEDULE_TOOLS = new Set([
   "cron",
 ]);
 
-const ALWAYS_MUTATING_TOOLS = new Set([
-  "apply_patch",
+// Production cluster / host infrastructure mutations (strictly Edit + HITL).
+const INFRA_MUTATING_TOOLS = new Set([
   "bcm_add_note",
   "bcm_execute_cmsh_admin",
   "bcm_remove_note",
-  "edit",
   "run_kubectl_admin",
+]);
+
+// Direct sandbox workspace file mutations (distinct from infrastructure mutations
+// and governed separately from the sandboxed mosaic-artifacts outlet; currently
+// still require Edit mode for backwards compatibility).
+const WORKSPACE_WRITE_TOOLS = new Set([
+  "apply_patch",
+  "edit",
   "write",
 ]);
 
@@ -114,6 +123,19 @@ export type ToolContext = {
   getSessionExtension?: (namespace: string) => unknown;
 };
 
+export type ScopedPolicyConfig = {
+  editEnabled: boolean;
+  artifactEnabled: boolean;
+  scheduleEnabled: boolean;
+  scheduleAllowedUserIds: Iterable<string>;
+  scheduleAllowWebUi?: boolean;
+};
+
+export type PolicyDecision =
+  | { decision: "allow"; access: ToolAccess }
+  | { decision: "block"; access: ToolAccess; reason: string }
+  | { decision: "approval_required"; access: "unknown" };
+
 export type ApprovalRequest = {
   toolCallId?: string;
   toolName?: string;
@@ -160,6 +182,10 @@ export function isReadonlyAutomationSession(sessionKey: unknown) {
   return readonlyAutomationSource(sessionKey) !== undefined;
 }
 
+export function isScheduledCronSession(sessionKey: unknown) {
+  return typeof sessionKey === "string" && sessionKey.includes(":cron:");
+}
+
 export function sessionAccessMode(state: unknown) {
   if (!state || typeof state !== "object" || Array.isArray(state)) return "view";
   const mode = (state as { mode?: unknown }).mode;
@@ -203,15 +229,15 @@ export const sessionAccessExtension = {
 };
 
 export function sessionAllowsEdit(sessionKey: unknown, state: unknown) {
-  return !isReadonlyAutomationSession(sessionKey) && sessionAccessMode(state) !== "view";
+  return !isReadonlyAutomationSession(sessionKey) && !isScheduledCronSession(sessionKey) && sessionAccessMode(state) !== "view";
 }
 
 export function sessionSkipsApproval(sessionKey: unknown, state: unknown) {
-  return !isReadonlyAutomationSession(sessionKey) && sessionAccessMode(state) === "auto";
+  return !isReadonlyAutomationSession(sessionKey) && !isScheduledCronSession(sessionKey) && sessionAccessMode(state) === "auto";
 }
 
 export function contextAllowsEdit(context: ToolContext) {
-  return !isReadonlyAutomationSession(context.sessionKey) && runAccessMode(context) !== "view";
+  return !isReadonlyAutomationSession(context.sessionKey) && !isScheduledCronSession(context.sessionKey) && runAccessMode(context) !== "view";
 }
 
 export function contextAllowsMutation(editEnabled: boolean, context: ToolContext) {
@@ -219,23 +245,46 @@ export function contextAllowsMutation(editEnabled: boolean, context: ToolContext
 }
 
 export function contextSkipsApproval(context: ToolContext) {
-  return !isReadonlyAutomationSession(context.sessionKey) && runAccessMode(context) === "auto";
+  return !isReadonlyAutomationSession(context.sessionKey) && !isScheduledCronSession(context.sessionKey) && runAccessMode(context) === "auto";
 }
 
-export function isScheduledCronSession(sessionKey: unknown) {
-  return typeof sessionKey === "string" && sessionKey.includes(":cron:");
+function isMessagingChannelContext(context: ToolContext) {
+  const provider = runAccessIdentity(context)?.provider?.trim().toLowerCase();
+  if (provider && provider !== "webchat") return true;
+  return typeof context.sessionKey === "string" && IM_CHANNEL_SESSION.test(context.sessionKey);
 }
 
 export function contextAllowsSchedule(
   scheduleEnabled: boolean,
   allowedUserIds: Iterable<string>,
   context: ToolContext,
+  options?: { allowWebUi?: boolean },
 ) {
   if (!scheduleEnabled || isScheduledCronSession(context.sessionKey)) return false;
   const allowSet = new Set(Array.from(allowedUserIds, id => id.trim().toLowerCase()).filter(Boolean));
   if (allowSet.size === 0) return true;
   const sender = runAccessIdentity(context)?.senderId?.trim().toLowerCase();
-  return !sender || allowSet.has(sender);
+  if (sender) return allowSet.has(sender);
+  // Fail closed when an IM channel run has no verified sender identity.
+  if (isMessagingChannelContext(context)) return false;
+  return options?.allowWebUi !== false;
+}
+
+export function isInfraMutatingTool(toolName: unknown, params?: unknown) {
+  if (typeof toolName !== "string") return false;
+  const normalized = toolName.trim().toLowerCase();
+  if (normalized === "run_remote_ssh") {
+    const argv = params && typeof params === "object" && !Array.isArray(params)
+      ? (params as { argv?: unknown }).argv
+      : undefined;
+    return !isAllowedDiagnosticArgv(argv);
+  }
+  return INFRA_MUTATING_TOOLS.has(normalized);
+}
+
+export function isWorkspaceWriteTool(toolName: unknown) {
+  if (typeof toolName !== "string") return false;
+  return WORKSPACE_WRITE_TOOLS.has(toolName.trim().toLowerCase());
 }
 
 export function toolAccess(toolName: unknown, params?: unknown): ToolAccess {
@@ -249,7 +298,7 @@ export function toolAccess(toolName: unknown, params?: unknown): ToolAccess {
   }
   if (ARTIFACT_TOOLS.has(normalized)) return "artifact";
   if (SCHEDULE_TOOLS.has(normalized)) return "schedule";
-  if (ALWAYS_MUTATING_TOOLS.has(normalized)) return "edit";
+  if (INFRA_MUTATING_TOOLS.has(normalized) || WORKSPACE_WRITE_TOOLS.has(normalized)) return "edit";
   if (READ_ONLY_TOOLS.has(normalized)) return "read";
   for (const [prefix, policy] of mcpToolPolicies) {
     if (!normalized.startsWith(prefix)) continue;
@@ -259,6 +308,82 @@ export function toolAccess(toolName: unknown, params?: unknown): ToolAccess {
   return "unknown";
 }
 
+// Truthful Edit predicate: true only for tools requiring Edit mode (infrastructure/workspace
+// mutations or unclassified tools). Scoped artifact/schedule tools use evaluateToolPolicy().
 export function toolRequiresEdit(toolName: unknown, params?: unknown) {
-  return toolAccess(toolName, params) !== "read";
+  const access = toolAccess(toolName, params);
+  return access === "edit" || access === "unknown";
+}
+
+export function evaluateToolPolicy(
+  policy: ScopedPolicyConfig,
+  toolName: unknown,
+  params: unknown,
+  context: ToolContext,
+  options?: { hitl?: boolean },
+): PolicyDecision {
+  let access: ToolAccess = "unknown";
+  try {
+    access = toolAccess(toolName, params);
+  } catch {
+    access = "unknown";
+  }
+  if (access === "read") return { decision: "allow", access };
+  if (access === "artifact") {
+    return policy.artifactEnabled
+      ? { decision: "allow", access }
+      : { decision: "block", access, reason: "Artifact publishing is disabled by deployment policy." };
+  }
+  if (access === "schedule") {
+    if (contextAllowsSchedule(policy.scheduleEnabled, policy.scheduleAllowedUserIds, context, {
+      allowWebUi: policy.scheduleAllowWebUi,
+    })) {
+      return { decision: "allow", access };
+    }
+    return {
+      decision: "block",
+      access,
+      reason: isScheduledCronSession(context.sessionKey)
+        ? "Scheduled runs cannot recursively modify cron schedules."
+        : "Scheduling is disabled or restricted to authorized operators.",
+    };
+  }
+  if (!contextAllowsMutation(policy.editEnabled, context)) {
+    return {
+      decision: "block",
+      access,
+      reason: isWorkspaceWriteTool(toolName) && policy.artifactEnabled
+        ? "Direct workspace file writes require Edit mode; use artifact_write to publish downloadable files in View mode."
+        : "This tool call is not permitted by the session access policy. Other tool calls and integrations may still be available; this denial applies only to the attempted call.",
+    };
+  }
+  if (access === "unknown" && options?.hitl !== false && !contextSkipsApproval(context)) {
+    return { decision: "approval_required", access };
+  }
+  return { decision: "allow", access };
+}
+
+export function formatRuntimeCapabilitiesContext(
+  policy: ScopedPolicyConfig,
+  context: ToolContext,
+  note?: string,
+) {
+  const automated = isReadonlyAutomationSession(context.sessionKey) || isScheduledCronSession(context.sessionKey);
+  const mode: AccessMode = automated || !policy.editEnabled ? "view" : runAccessMode(context);
+  const capabilities = ["read"];
+  if (policy.artifactEnabled) capabilities.push("artifact");
+  if (contextAllowsSchedule(policy.scheduleEnabled, policy.scheduleAllowedUserIds, context, {
+    allowWebUi: policy.scheduleAllowWebUi,
+  })) {
+    capabilities.push("schedule");
+  }
+  if (!automated && contextAllowsMutation(policy.editEnabled, context)) {
+    capabilities.push("infra_edit", "workspace_write");
+  }
+  return [
+    "[Runtime Context]",
+    `ai_factory_operations_agent_access_mode=${mode}`,
+    `ai_factory_operations_agent_capabilities=${capabilities.join(",")}`,
+    ...(note ? [note] : []),
+  ].join("\n");
 }
