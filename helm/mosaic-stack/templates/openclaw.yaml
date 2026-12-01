@@ -163,10 +163,12 @@ spec:
                 /home/node/.openclaw/workspace/skills/observability \
                 /home/node/.openclaw/workspace/skills/slurm
               rm -f /home/node/.openclaw/extensions/automation-context.ts \
+                /home/node/.openclaw/extensions/gateway-audit.ts \
                 /home/node/.openclaw/extensions/diagnostic-policy.ts \
                 /home/node/.openclaw/extensions/mutation-ledger.ts
               mkdir -p /home/node/.openclaw/extensions/automation-guard
               cp /seed/automation-context.ts /home/node/.openclaw/extensions/automation-context.ts
+              cp /seed/gateway-audit.ts /home/node/.openclaw/extensions/gateway-audit.ts
               cp /seed/diagnostic-policy.ts /home/node/.openclaw/extensions/diagnostic-policy.ts
               cp /seed/automation-guard.index.ts /home/node/.openclaw/extensions/automation-guard/index.ts
               cp /seed/automation-guard.slack-approval.ts /home/node/.openclaw/extensions/automation-guard/slack-approval.ts

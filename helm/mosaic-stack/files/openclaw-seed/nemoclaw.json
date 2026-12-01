@@ -267,6 +267,20 @@
           "scheduleEnabled": {{ .Values.modules.scheduling.enabled }},
           "scheduleAllowWebUi": {{ .Values.modules.scheduling.allowWebUi }},
           "scheduleAllowedUserIds": {{ .Values.modules.scheduling.allowedUserIds | toJson }},
+          "audit": {
+            "enabled": {{ .Values.openclaw.audit.enabled }},
+            "logPath": {{ .Values.openclaw.audit.logPath | quote }},
+            "emitStdout": {{ .Values.openclaw.audit.emitStdout }},
+            "forwardUrl": {{ .Values.openclaw.audit.forwardUrl | quote }},
+            "forwardTimeoutMs": {{ .Values.openclaw.audit.forwardTimeoutMs }},
+            "maxBytes": {{ .Values.openclaw.audit.maxBytes }}
+          },
+          "evidenceGate": {
+            "mode": {{ .Values.modules.scheduling.evidenceGate.mode | quote }},
+            "requireReadTool": {{ .Values.modules.scheduling.evidenceGate.requireReadTool }},
+            "requireArtifact": {{ .Values.modules.scheduling.evidenceGate.requireArtifact }},
+            "requiredTools": {{ .Values.modules.scheduling.evidenceGate.requiredTools | toJson }}
+          },
           "hitl": {{ .Values.modules.edit.hitl }},
           "approvalTimeoutMs": {{ .Values.modules.edit.approvalTimeoutMs }},
           "mcpToolPolicies": {

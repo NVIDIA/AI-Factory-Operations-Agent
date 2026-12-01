@@ -26,6 +26,31 @@
         "type": "array",
         "items": { "type": "string" }
       },
+      "audit": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "enabled": { "type": "boolean" },
+          "logPath": { "type": "string" },
+          "emitStdout": { "type": "boolean" },
+          "forwardUrl": { "type": "string" },
+          "forwardTimeoutMs": { "type": "number", "minimum": 500, "maximum": 30000 },
+          "maxBytes": { "type": "number", "minimum": 65536 }
+        }
+      },
+      "evidenceGate": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mode": { "type": "string", "enum": ["off", "warn", "block"] },
+          "requireReadTool": { "type": "boolean" },
+          "requireArtifact": { "type": "boolean" },
+          "requiredTools": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        }
+      },
       "slackEnabled": {
         "type": "boolean"
       },

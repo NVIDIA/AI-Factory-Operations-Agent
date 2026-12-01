@@ -101,6 +101,13 @@ modules:
     # Allow interactive Web UI sessions without IM senderId when allowedUserIds is set.
     allowWebUi: true
     allowedUserIds: []
+    evidenceGate:
+      # Verify scheduled :cron: runs invoked live read-only tools (and/or artifact_write) before delivery.
+      # Allowed values: "off" | "warn" | "block"
+      mode: "off"
+      requireReadTool: true
+      requireArtifact: false
+      requiredTools: []
   edit:
     enabled: false
     hitl: true
@@ -338,6 +345,15 @@ openclaw:
   pvc:
     size: 10Gi
     storageClassName: ""
+  audit:
+    # Opt-in Gateway-level structured audit emitter covering all entry points (UI, headless, cron, IM).
+    enabled: false
+    logPath: "/home/node/.openclaw/audit/gateway-events.jsonl"
+    emitStdout: true
+    # Optional HTTP collector URL (e.g. SIEM or future mosaic-ui audit ingestion endpoint).
+    forwardUrl: ""
+    forwardTimeoutMs: 5000
+    maxBytes: 10485760
   secrets:
     create: true
     name: openclaw-secrets

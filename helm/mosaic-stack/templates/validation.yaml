@@ -390,3 +390,27 @@
 {{- if and (not .Values.modules.scheduling.enabled) (not (empty .Values.modules.scheduling.allowedUserIds)) -}}
 {{- fail "modules.scheduling.allowedUserIds requires modules.scheduling.enabled=true" -}}
 {{- end -}}
+{{- $evidenceMode := default "off" .Values.modules.scheduling.evidenceGate.mode -}}
+{{- if not (has $evidenceMode (list "off" "warn" "block")) -}}
+{{- fail "modules.scheduling.evidenceGate.mode must be off, warn, or block" -}}
+{{- end -}}
+{{- if and (ne $evidenceMode "off") (not .Values.modules.scheduling.enabled) -}}
+{{- fail "modules.scheduling.evidenceGate requires modules.scheduling.enabled=true" -}}
+{{- end -}}
+{{- if and (ne $evidenceMode "off") .Values.modules.scheduling.evidenceGate.requireArtifact (not .Values.modules.artifacts.enabled) -}}
+{{- fail "modules.scheduling.evidenceGate.requireArtifact=true requires modules.artifacts.enabled=true" -}}
+{{- end -}}
+{{- $auditForwardUrl := trim (default "" .Values.openclaw.audit.forwardUrl) -}}
+{{- if and (ne $auditForwardUrl "") (not .Values.openclaw.audit.enabled) -}}
+{{- fail "openclaw.audit.forwardUrl requires openclaw.audit.enabled=true" -}}
+{{- end -}}
+{{- if and (ne $auditForwardUrl "") (not (or (hasPrefix "http://" $auditForwardUrl) (hasPrefix "https://" $auditForwardUrl))) -}}
+{{- fail "openclaw.audit.forwardUrl must start with http:// or https://" -}}
+{{- end -}}
+{{- $auditTimeout := int .Values.openclaw.audit.forwardTimeoutMs -}}
+{{- if or (lt $auditTimeout 500) (gt $auditTimeout 30000) -}}
+{{- fail "openclaw.audit.forwardTimeoutMs must be between 500 and 30000" -}}
+{{- end -}}
+{{- if lt (int .Values.openclaw.audit.maxBytes) 65536 -}}
+{{- fail "openclaw.audit.maxBytes must be at least 65536" -}}
+{{- end -}}

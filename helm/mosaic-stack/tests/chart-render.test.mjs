@@ -1504,6 +1504,8 @@ test("renders scoped artifact outlet and native cron scheduling only when explic
   assert.equal(defaultSeed.cron.enabled, false);
   assert.equal(defaultSeed.plugins.entries["automation-guard"].config.artifactEnabled, false);
   assert.equal(defaultSeed.plugins.entries["automation-guard"].config.scheduleEnabled, false);
+  assert.equal(defaultSeed.plugins.entries["automation-guard"].config.audit.enabled, false);
+  assert.equal(defaultSeed.plugins.entries["automation-guard"].config.evidenceGate.mode, "off");
   assert.equal(defaultSeed.plugins.entries["mosaic-artifacts"], undefined);
 
   const enabledArgs = [
@@ -1511,6 +1513,11 @@ test("renders scoped artifact outlet and native cron scheduling only when explic
     "--set-string", "modules.artifacts.publicBaseUrl=http://proxy.example:13080/mosaic-artifacts",
     "--set", "modules.scheduling.enabled=true",
     "--set", "modules.scheduling.allowedUserIds[0]=U12345",
+    "--set", "modules.scheduling.evidenceGate.mode=warn",
+    "--set", "modules.scheduling.evidenceGate.requireArtifact=true",
+    "--set", "modules.scheduling.evidenceGate.requiredTools[0]=run_kubectl",
+    "--set", "openclaw.audit.enabled=true",
+    "--set-string", "openclaw.audit.forwardUrl=http://mosaic-ui:3000/api/audit/events",
   ];
   const enabledConfigMap = render(...enabledArgs, "--show-only", "templates/openclaw-seed-configmap.yaml");
   const enabledSeed = JSON.parse(configMapBlock(enabledConfigMap, "openclaw.json"));
@@ -1523,16 +1530,42 @@ test("renders scoped artifact outlet and native cron scheduling only when explic
   assert.equal(enabledSeed.plugins.entries["automation-guard"].config.artifactEnabled, true);
   assert.equal(enabledSeed.plugins.entries["automation-guard"].config.scheduleEnabled, true);
   assert.deepEqual(enabledSeed.plugins.entries["automation-guard"].config.scheduleAllowedUserIds, ["U12345"]);
+  assert.deepEqual(enabledSeed.plugins.entries["automation-guard"].config.evidenceGate, {
+    mode: "warn",
+    requireReadTool: true,
+    requireArtifact: true,
+    requiredTools: ["run_kubectl"],
+  });
+  assert.equal(enabledSeed.plugins.entries["automation-guard"].config.audit.enabled, true);
+  assert.equal(
+    enabledSeed.plugins.entries["automation-guard"].config.audit.forwardUrl,
+    "http://mosaic-ui:3000/api/audit/events",
+  );
   assert.equal(
     enabledSeed.plugins.entries["mosaic-artifacts"].config.publicBaseUrl,
     "http://proxy.example:13080/mosaic-artifacts",
   );
+  assert.match(enabledConfigMap, /gateway-audit\.ts:/);
   assert.match(enabledConfigMap, /mosaic-artifacts\.index\.ts:/);
+  assert.match(enabledRuntime, /cp \/seed\/gateway-audit\.ts/);
   assert.match(enabledRuntime, /cp \/seed\/mosaic-artifacts\.index\.ts/);
 
-  const invalid = spawnSync("helm", ["template", "aifoa", chart, "--set", "modules.scheduling.allowedUserIds[0]=U12345"], {
-    encoding: "utf8",
-  });
-  assert.notEqual(invalid.status, 0);
-  assert.match(invalid.stderr, /modules\.scheduling\.allowedUserIds requires modules\.scheduling\.enabled=true/);
+  for (const [args, expectedError] of [
+    [["--set", "modules.scheduling.allowedUserIds[0]=U12345"], /modules\.scheduling\.allowedUserIds requires modules\.scheduling\.enabled=true/],
+    [["--set", "modules.scheduling.evidenceGate.mode=invalid"], /modules\.scheduling\.evidenceGate\.mode must be off, warn, or block/],
+    [["--set", "modules.scheduling.evidenceGate.mode=warn"], /modules\.scheduling\.evidenceGate requires modules\.scheduling\.enabled=true/],
+    [
+      ["--set", "modules.scheduling.enabled=true", "--set", "modules.scheduling.evidenceGate.mode=block", "--set", "modules.scheduling.evidenceGate.requireArtifact=true"],
+      /modules\.scheduling\.evidenceGate\.requireArtifact=true requires modules\.artifacts\.enabled=true/,
+    ],
+    [["--set-string", "openclaw.audit.forwardUrl=http://collector:8080/audit"], /openclaw\.audit\.forwardUrl requires openclaw\.audit\.enabled=true/],
+    [
+      ["--set", "openclaw.audit.enabled=true", "--set-string", "openclaw.audit.forwardUrl=ftp://bad.example/audit"],
+      /openclaw\.audit\.forwardUrl must start with http:\/\/ or https:\/\//,
+    ],
+  ]) {
+    const invalid = spawnSync("helm", ["template", "aifoa", chart, ...args], { encoding: "utf8" });
+    assert.notEqual(invalid.status, 0, JSON.stringify(args));
+    assert.match(invalid.stderr, expectedError);
+  }
 });

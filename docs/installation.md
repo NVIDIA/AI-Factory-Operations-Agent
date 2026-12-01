@@ -397,7 +397,8 @@ helm upgrade aifoa "$MOSAIC_CHART" \
 In addition to `View` and `Edit` modes, MOSAIC supports two opt-in scoped capabilities that work without unlocking infrastructure mutations (`run_kubectl_admin`, mutating `run_remote_ssh`, or `bcm_execute_cmsh_admin`):
 
 - **Generic Artifact Outlet (`modules.artifacts`)**: Enables `artifact_write` and `artifact_list` plus the Gateway `/mosaic-artifacts/*` HTTP route so agents can publish downloadable `.md`, `.html`, `.csv`, `.json`, `.txt`, `.yaml`, `.svg`, `.png`, and `.pdf` files on the OpenClaw PVC.
-- **Scoped Cron Scheduling (`modules.scheduling`)**: Enables OpenClaw's native `cron` scheduler and restricts schedule management to `modules.scheduling.allowedUserIds`. Scheduled isolated runs inherit `read` and `artifact` scope only and cannot recursively modify schedules or perform infrastructure edits.
+- **Scoped Cron Scheduling (`modules.scheduling`)**: Enables OpenClaw's native `cron` scheduler and restricts schedule management to `modules.scheduling.allowedUserIds`. Scheduled isolated runs inherit `read` and `artifact` scope only and cannot recursively modify schedules or perform infrastructure edits. Optional `modules.scheduling.evidenceGate` (`off`, `warn`, or `block`) verifies that scheduled runs invoked live read-only inspection tools (and optionally `artifact_write` or specific tool names/prefixes) before delivering outbound messages.
+- **Gateway Audit Trail (`openclaw.audit`)**: Optionally emits redacted structured JSONL audit events (`tool_call`, `tool_policy_denied`, `tool_policy_approval`, `evidence_gate_*`, `run_complete`) directly from OpenClaw Gateway across all entry points (Web UI, headless API, scheduled `cron`, and native IM channels), with optional stdout logging and best-effort HTTP forwarding (`forwardUrl`) to external collectors or future `mosaic-ui` audit ingestion endpoints.
 
 ```yaml
 modules:
@@ -408,6 +409,14 @@ modules:
     enabled: true
     allowedUserIds:
       - "U0123456789"
+    evidenceGate:
+      mode: "warn"
+      requireReadTool: true
+      requireArtifact: false
+openclaw:
+  audit:
+    enabled: true
+    emitStdout: true
 ```
 
 Enable guarded write operations with the Edit module:
