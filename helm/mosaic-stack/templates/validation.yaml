@@ -384,3 +384,9 @@
 {{- if and .Values.modules.diagnostics.enabled (not (has .Values.bcmMcp.mode (list "ssh-adapter" "external"))) -}}
 {{- fail "modules.diagnostics.enabled=true requires bcmMcp.mode=ssh-adapter or external" -}}
 {{- end -}}
+{{- if and .Values.modules.artifacts.enabled (not (and (kindIs "string" .Values.modules.artifacts.publicBaseUrl) (ne (trim .Values.modules.artifacts.publicBaseUrl) ""))) -}}
+{{- fail "modules.artifacts.publicBaseUrl must be a non-empty string when modules.artifacts.enabled=true" -}}
+{{- end -}}
+{{- if and (not .Values.modules.scheduling.enabled) (not (empty .Values.modules.scheduling.allowedUserIds)) -}}
+{{- fail "modules.scheduling.allowedUserIds requires modules.scheduling.enabled=true" -}}
+{{- end -}}

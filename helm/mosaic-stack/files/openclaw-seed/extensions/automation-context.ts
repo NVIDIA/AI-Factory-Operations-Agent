@@ -5,6 +5,15 @@ import { isAllowedDiagnosticArgv } from "./diagnostic-policy.ts";
 
 const AUTOMATION_SESSION = /(?:^|:)mosaic-automation-(cluster-monitor|alert)-[a-z0-9][a-z0-9_-]*(?::|$)/i;
 
+const ARTIFACT_TOOLS = new Set([
+  "artifact_list",
+  "artifact_write",
+]);
+
+const SCHEDULE_TOOLS = new Set([
+  "cron",
+]);
+
 const ALWAYS_MUTATING_TOOLS = new Set([
   "apply_patch",
   "bcm_add_note",
@@ -89,7 +98,7 @@ const READ_ONLY_TOOLS = new Set([
   "web_search",
 ]);
 
-export type ToolAccess = "read" | "edit" | "unknown";
+export type ToolAccess = "read" | "artifact" | "schedule" | "edit" | "unknown";
 
 export type AccessMode = "view" | "edit" | "auto";
 
@@ -213,6 +222,22 @@ export function contextSkipsApproval(context: ToolContext) {
   return !isReadonlyAutomationSession(context.sessionKey) && runAccessMode(context) === "auto";
 }
 
+export function isScheduledCronSession(sessionKey: unknown) {
+  return typeof sessionKey === "string" && sessionKey.includes(":cron:");
+}
+
+export function contextAllowsSchedule(
+  scheduleEnabled: boolean,
+  allowedUserIds: Iterable<string>,
+  context: ToolContext,
+) {
+  if (!scheduleEnabled || isScheduledCronSession(context.sessionKey)) return false;
+  const allowSet = new Set(Array.from(allowedUserIds, id => id.trim().toLowerCase()).filter(Boolean));
+  if (allowSet.size === 0) return true;
+  const sender = runAccessIdentity(context)?.senderId?.trim().toLowerCase();
+  return !sender || allowSet.has(sender);
+}
+
 export function toolAccess(toolName: unknown, params?: unknown): ToolAccess {
   if (typeof toolName !== "string") return "unknown";
   const normalized = toolName.trim().toLowerCase();
@@ -222,6 +247,8 @@ export function toolAccess(toolName: unknown, params?: unknown): ToolAccess {
       : undefined;
     return isAllowedDiagnosticArgv(argv) ? "read" : "edit";
   }
+  if (ARTIFACT_TOOLS.has(normalized)) return "artifact";
+  if (SCHEDULE_TOOLS.has(normalized)) return "schedule";
   if (ALWAYS_MUTATING_TOOLS.has(normalized)) return "edit";
   if (READ_ONLY_TOOLS.has(normalized)) return "read";
   for (const [prefix, policy] of mcpToolPolicies) {

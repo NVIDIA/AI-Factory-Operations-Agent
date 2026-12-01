@@ -89,6 +89,16 @@ modules:
       pluginSha256: e922a777c4b1bce6c905c47f328ea8c2b3c3ca7bc86b6f736cf52d5fdfc46b75
   clusters:
     enabled: false
+  artifacts:
+    # Opt-in generic downloadable artifact outlet (/mosaic-artifacts/* on OpenClaw PVC).
+    enabled: false
+    publicBaseUrl: "/mosaic-artifacts"
+    rewriteFrom: []
+    rewriteTo: ""
+  scheduling:
+    # Opt-in OpenClaw native cron scheduler (isolated runs inherit read + artifact scope only).
+    enabled: false
+    allowedUserIds: []
   edit:
     enabled: false
     hitl: true

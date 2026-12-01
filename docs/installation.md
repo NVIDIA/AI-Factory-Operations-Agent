@@ -394,6 +394,22 @@ helm upgrade aifoa "$MOSAIC_CHART" \
 
 ### Access Modes
 
+In addition to `View` and `Edit` modes, MOSAIC supports two opt-in scoped capabilities that work without unlocking infrastructure mutations (`run_kubectl_admin`, mutating `run_remote_ssh`, or `bcm_execute_cmsh_admin`):
+
+- **Generic Artifact Outlet (`modules.artifacts`)**: Enables `artifact_write` and `artifact_list` plus the Gateway `/mosaic-artifacts/*` HTTP route so agents can publish downloadable `.md`, `.html`, `.csv`, `.json`, `.txt`, `.yaml`, `.svg`, `.png`, and `.pdf` files on the OpenClaw PVC.
+- **Scoped Cron Scheduling (`modules.scheduling`)**: Enables OpenClaw's native `cron` scheduler and restricts schedule management to `modules.scheduling.allowedUserIds`. Scheduled isolated runs inherit `read` and `artifact` scope only and cannot recursively modify schedules or perform infrastructure edits.
+
+```yaml
+modules:
+  artifacts:
+    enabled: true
+    publicBaseUrl: "/mosaic-artifacts"
+  scheduling:
+    enabled: true
+    allowedUserIds:
+      - "U0123456789"
+```
+
 Enable guarded write operations with the Edit module:
 
 ```yaml

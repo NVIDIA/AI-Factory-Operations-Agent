@@ -10,8 +10,10 @@ import {
   configureMcpToolPolicies,
   contextAllowsEdit,
   contextAllowsMutation,
+  contextAllowsSchedule,
   contextSkipsApproval,
   isReadonlyAutomationSession,
+  isScheduledCronSession,
   requestIdentityApproval,
   readonlyAutomationSource,
   runAccessIdentity,
@@ -164,4 +166,31 @@ test("View permits dashboard authoring while infrastructure changes still requir
   for (const name of ["run_kubectl_admin", "bcm_execute_cmsh_admin", "apply_patch"]) {
     assert.equal(toolRequiresEdit(name), true, name);
   }
+});
+
+test("classifies artifact and schedule tools in dedicated scopes without loosening infrastructure Edit", () => {
+  assert.equal(toolAccess("artifact_write"), "artifact");
+  assert.equal(toolAccess("artifact_list"), "artifact");
+  assert.equal(toolAccess("cron"), "schedule");
+  assert.equal(toolRequiresEdit("artifact_write"), true);
+  assert.equal(toolRequiresEdit("cron"), true);
+  assert.equal(toolAccess("run_kubectl_admin"), "edit");
+
+  assert.equal(isScheduledCronSession("agent:default:cron:job-1:run:abc"), true);
+  assert.equal(isScheduledCronSession("agent:default:interactive"), false);
+
+  const opRun = { runId: "run-sched-op", sessionKey: "agent:default:msteams-graph:group" };
+  setRunAccess(opRun.runId, { mode: "view", provider: "msteams-graph", senderId: "User-Guid-1" });
+  assert.equal(contextAllowsSchedule(false, ["user-guid-1"], opRun), false);
+  assert.equal(contextAllowsSchedule(true, ["user-guid-1"], opRun), true);
+  assert.equal(contextAllowsSchedule(true, ["other-guid"], opRun), false);
+  assert.equal(contextAllowsSchedule(true, [], opRun), true);
+  assert.equal(
+    contextAllowsSchedule(true, ["user-guid-1"], {
+      runId: opRun.runId,
+      sessionKey: "agent:default:cron:job-1:run:nested",
+    }),
+    false,
+  );
+  clearRunAccess(opRun.runId);
 });

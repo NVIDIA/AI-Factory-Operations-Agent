@@ -1496,3 +1496,43 @@ test("installs either the pinned or overridden sandbox archive with checksum ver
     overridden,
   );
 });
+
+test("renders scoped artifact outlet and native cron scheduling only when explicitly enabled", () => {
+  const defaultSeed = JSON.parse(
+    configMapBlock(render("--show-only", "templates/openclaw-seed-configmap.yaml"), "openclaw.json"),
+  );
+  assert.equal(defaultSeed.cron.enabled, false);
+  assert.equal(defaultSeed.plugins.entries["automation-guard"].config.artifactEnabled, false);
+  assert.equal(defaultSeed.plugins.entries["automation-guard"].config.scheduleEnabled, false);
+  assert.equal(defaultSeed.plugins.entries["mosaic-artifacts"], undefined);
+
+  const enabledArgs = [
+    "--set", "modules.artifacts.enabled=true",
+    "--set-string", "modules.artifacts.publicBaseUrl=http://proxy.example:13080/mosaic-artifacts",
+    "--set", "modules.scheduling.enabled=true",
+    "--set", "modules.scheduling.allowedUserIds[0]=U12345",
+  ];
+  const enabledConfigMap = render(...enabledArgs, "--show-only", "templates/openclaw-seed-configmap.yaml");
+  const enabledSeed = JSON.parse(configMapBlock(enabledConfigMap, "openclaw.json"));
+  const enabledRuntime = render(...enabledArgs, "--show-only", "templates/openclaw.yaml");
+
+  assert.equal(enabledSeed.cron.enabled, true);
+  assert.ok(enabledSeed.tools.alsoAllow.includes("cron"));
+  assert.deepEqual(enabledSeed.tools.sandbox.tools.deny, ["gateway", "nodes"]);
+  assert.equal(enabledSeed.plugins.entries["automation-guard"].config.editEnabled, false);
+  assert.equal(enabledSeed.plugins.entries["automation-guard"].config.artifactEnabled, true);
+  assert.equal(enabledSeed.plugins.entries["automation-guard"].config.scheduleEnabled, true);
+  assert.deepEqual(enabledSeed.plugins.entries["automation-guard"].config.scheduleAllowedUserIds, ["U12345"]);
+  assert.equal(
+    enabledSeed.plugins.entries["mosaic-artifacts"].config.publicBaseUrl,
+    "http://proxy.example:13080/mosaic-artifacts",
+  );
+  assert.match(enabledConfigMap, /mosaic-artifacts\.index\.ts:/);
+  assert.match(enabledRuntime, /cp \/seed\/mosaic-artifacts\.index\.ts/);
+
+  const invalid = spawnSync("helm", ["template", "aifoa", chart, "--set", "modules.scheduling.allowedUserIds[0]=U12345"], {
+    encoding: "utf8",
+  });
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr, /modules\.scheduling\.allowedUserIds requires modules\.scheduling\.enabled=true/);
+});

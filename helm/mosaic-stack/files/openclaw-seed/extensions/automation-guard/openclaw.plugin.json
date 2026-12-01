@@ -13,6 +13,16 @@
       "editEnabled": {
         "type": "boolean"
       },
+      "artifactEnabled": {
+        "type": "boolean"
+      },
+      "scheduleEnabled": {
+        "type": "boolean"
+      },
+      "scheduleAllowedUserIds": {
+        "type": "array",
+        "items": { "type": "string" }
+      },
       "slackEnabled": {
         "type": "boolean"
       },

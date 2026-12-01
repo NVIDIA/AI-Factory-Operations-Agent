@@ -7,9 +7,12 @@ import {
   configureIdentityApprovalBroker,
   configureMcpToolPolicies,
   contextAllowsMutation,
+  contextAllowsSchedule,
   contextSkipsApproval,
   isReadonlyAutomationSession,
+  isScheduledCronSession,
   requestIdentityApproval,
+  runAccessIdentity,
   sessionAccessExtension,
   setRunAccess,
   toolAccess,
@@ -32,6 +35,11 @@ export default definePluginEntry({
       ? api.pluginConfig as Record<string, unknown>
       : {};
     const slackEnabled = pluginConfig.slackEnabled === true;
+    const artifactEnabled = pluginConfig.artifactEnabled === true;
+    const scheduleEnabled = pluginConfig.scheduleEnabled === true;
+    const scheduleAllowedUserIds = Array.isArray(pluginConfig.scheduleAllowedUserIds)
+      ? pluginConfig.scheduleAllowedUserIds.filter((id): id is string => typeof id === "string" && id.length > 0)
+      : [];
     const hitl = pluginConfig.hitl !== false;
     const approvalTimeoutMs = typeof pluginConfig.approvalTimeoutMs === "number"
       ? pluginConfig.approvalTimeoutMs
@@ -40,6 +48,18 @@ export default definePluginEntry({
     const slackEditUserIds = Array.isArray(pluginConfig.slackEditUserIds)
       ? pluginConfig.slackEditUserIds.filter((id): id is string => typeof id === "string" && id.length > 0)
       : [];
+    api.on("before_prompt_build", (_event, context) => {
+      const provider = String(context.channel || context.messageProvider || "");
+      if (!provider || provider === "slack" || !context.senderId) return;
+      setRunAccess(context.runId, {
+        mode: "view",
+        provider,
+        senderId: String(context.senderId),
+      });
+    });
+    api.on("agent_end", (_event, context) => {
+      if (runAccessIdentity(context)?.provider !== "slack") clearRunAccess(context.runId);
+    });
     if (slackEnabled) {
       configureIdentityApprovalBroker(installSlackApprovalBroker(api, slackEditUserIds));
       api.on("before_prompt_build", (_event, context) => {
@@ -72,7 +92,23 @@ export default definePluginEntry({
           mutating = true;
         }
         if (!mutating) return;
-        const automated = isReadonlyAutomationSession(context.sessionKey);
+        if (access === "artifact") {
+          if (artifactEnabled) return;
+          return {
+            block: true,
+            blockReason: "Artifact publishing is disabled by deployment policy.",
+          };
+        }
+        if (access === "schedule") {
+          if (contextAllowsSchedule(scheduleEnabled, scheduleAllowedUserIds, context)) return;
+          return {
+            block: true,
+            blockReason: isScheduledCronSession(context.sessionKey)
+              ? "Scheduled runs cannot recursively modify cron schedules."
+              : "Scheduling is disabled or restricted to authorized operators.",
+          };
+        }
+        const automated = isReadonlyAutomationSession(context.sessionKey) || isScheduledCronSession(context.sessionKey);
         if (automated || !contextAllowsMutation(editEnabled, context)) return {
           block: true,
           blockReason: "This tool call is not permitted by the session access policy. Other tool calls and integrations may still be available; this denial applies only to the attempted call.",

@@ -149,6 +149,7 @@ spec:
                 /home/node/.openclaw/extensions/grafana \
                 /home/node/.openclaw/extensions/iraop \
                 /home/node/.openclaw/extensions/kubernetes \
+                /home/node/.openclaw/extensions/mosaic-artifacts \
                 /home/node/.openclaw/extensions/observability \
                 /home/node/.openclaw/extensions/remote-ssh \
                 /home/node/.openclaw/extensions/slurm \
@@ -158,6 +159,7 @@ spec:
                 /home/node/.openclaw/workspace/skills/diagnostic-agent \
                 /home/node/.openclaw/workspace/skills/hardware-agent \
                 /home/node/.openclaw/workspace/skills/iraop \
+                /home/node/.openclaw/workspace/skills/mosaic-artifacts \
                 /home/node/.openclaw/workspace/skills/observability \
                 /home/node/.openclaw/workspace/skills/slurm
               rm -f /home/node/.openclaw/extensions/automation-context.ts \
@@ -201,6 +203,11 @@ spec:
               {{- if .Values.modules.diagnostics.enabled }}
               mkdir -p /home/node/.openclaw/workspace/skills/hardware-agent
               mkdir -p /home/node/.openclaw/extensions/diagnostic-agent
+              {{- end }}
+              {{- if .Values.modules.artifacts.enabled }}
+              mkdir -p /home/node/.openclaw/workspace/skills/mosaic-artifacts
+              mkdir -p /home/node/.openclaw/extensions/mosaic-artifacts
+              mkdir -p /home/node/.openclaw/artifacts
               {{- end }}
               {{- if eq (include "mosaic-stack.bcmEnabled" .) "true" }}
               mkdir -p /home/node/.openclaw/workspace/skills/bcm
@@ -274,6 +281,12 @@ spec:
               cp /seed/diagnostic-agent.index.ts /home/node/.openclaw/extensions/diagnostic-agent/index.ts
               cp /seed/diagnostic-agent.openclaw.plugin.json /home/node/.openclaw/extensions/diagnostic-agent/openclaw.plugin.json
               cp /seed/diagnostic-agent.package.json /home/node/.openclaw/extensions/diagnostic-agent/package.json
+              {{- end }}
+              {{- if .Values.modules.artifacts.enabled }}
+              cp /seed/mosaic-artifacts.SKILL.md /home/node/.openclaw/workspace/skills/mosaic-artifacts/SKILL.md
+              cp /seed/mosaic-artifacts.index.ts /home/node/.openclaw/extensions/mosaic-artifacts/index.ts
+              cp /seed/mosaic-artifacts.openclaw.plugin.json /home/node/.openclaw/extensions/mosaic-artifacts/openclaw.plugin.json
+              cp /seed/mosaic-artifacts.package.json /home/node/.openclaw/extensions/mosaic-artifacts/package.json
               {{- end }}
               {{- if eq (include "mosaic-stack.bcmEnabled" .) "true" }}
               cp /seed/bcm.SKILL.md /home/node/.openclaw/workspace/skills/bcm/SKILL.md
