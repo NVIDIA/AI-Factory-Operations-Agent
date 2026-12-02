@@ -1511,3 +1511,14 @@ test("renders IRAOP requireSources guard opt-in and off by default", () => {
   );
   assert.equal(strictSeed.plugins.entries.iraop.config.requireSources, true);
 });
+
+test("renders IRAOP requireSources as false when the value is absent (helm upgrade --reuse-values)", () => {
+  // --reuse-values renders the new templates with the previous release's chart values, which lack requireSources.
+  const seed = JSON.parse(
+    configMapBlock(
+      render("--set-json", "modules.research.requireSources=null", "--show-only", "templates/openclaw-seed-configmap.yaml"),
+      "openclaw.json",
+    ),
+  );
+  assert.equal(seed.plugins.entries.iraop.config.requireSources, false);
+});
