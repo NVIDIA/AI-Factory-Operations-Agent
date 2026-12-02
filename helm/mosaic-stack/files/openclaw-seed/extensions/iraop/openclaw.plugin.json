@@ -33,6 +33,10 @@
       "subagentEventsUrl": {
         "type": "string",
         "description": "Optional UI endpoint that receives live iraop subagent events."
+      },
+      "requireSources": {
+        "type": "boolean",
+        "description": "When true, withhold iraop_query answers lacking a usable document source reference and return status: incomplete."
       }
     }
   },
@@ -54,6 +58,11 @@
     "subagentEventsUrl": {
       "label": "Subagent events URL",
       "help": "UI endpoint for rendering IRA as a read-only subagent panel.",
+      "advanced": true
+    },
+    "requireSources": {
+      "label": "Require document sources",
+      "help": "When enabled, iraop_query withholds answers without at least one source_file reference and marks the research incomplete.",
       "advanced": true
     }
   }

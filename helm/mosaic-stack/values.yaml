@@ -68,6 +68,8 @@ modules:
   research:
     enabled: false
     timeoutMs: 240000
+    # Opt-in guard: require at least one usable source_file reference in iraop_query answers.
+    requireSources: false
     secrets:
       create: false
       nvidiaApiKey: ""

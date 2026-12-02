@@ -327,7 +327,8 @@
           {{- if .Values.modules.research.enabled }}
           "apiKey": "${IRAOP_API_KEY}",
           {{- end }}
-          "timeoutMs": {{ default 240000 .Values.modules.research.timeoutMs }}
+          "timeoutMs": {{ default 240000 .Values.modules.research.timeoutMs }},
+          "requireSources": {{ default false .Values.modules.research.requireSources }}
         }
       },
       "bcm": {

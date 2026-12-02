@@ -798,6 +798,30 @@ ingested with the old model must be deleted and ingested again after the
 upgrade. Until then, queries against them return an error that names the
 collection to delete.
 
+#### Optional source-evidence guard
+
+By default, `iraop_query` forwards completed research answers as returned by
+IRAOP, including valid abstention answers when a search finds no matching
+documents (`sources: []`).
+
+If you want MOSAIC to withhold answers that lack at least one usable document
+reference (a nonempty `source_file`; `page_number` is optional and accepts `0`
+or positive integers for non-PDF and PDF chunks alike), opt in via:
+
+```bash
+helm upgrade mosaic "$MOSAIC_CHART" \
+  --devel -n mosaic --reuse-values \
+  --set modules.research.enabled=true \
+  --set modules.research.requireSources=true \
+  --wait --timeout 12m
+```
+
+When enabled, a response without a usable `source_file` reference returns
+`status: "incomplete"` and emits an error event in the Research panel, while
+preserving the complete original MCP response in tool result `details`. Note
+that enabling `requireSources` also marks legitimate zero-hit searches as
+`incomplete`.
+
 ### Hardware Agent
 
 With the SSH adapter, the Hardware Agent reuses the Base Command Manager head address and `bcm-host-ssh-key` configured above. With a head-node MCP server, it uses that server's HTTPS lookup routes; enable Hardware Agent compatibility on the server and match its webhook token to the Hardware Agent auth Secret. A separate compute-node SSH identity remains optional through `diagnosticAgent.hostSshKeySecretName`. The chart generates the Hardware Agent's internal credentials. It uses NVDebug evidence and generic analysis.
