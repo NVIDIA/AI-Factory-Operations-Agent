@@ -31,10 +31,11 @@ function resolveSubagentEventsUrl(pluginConfig: unknown): string {
 
 function readConfig(
   pluginConfig: unknown,
-): { sseUrl: string; timeoutMs: number; apiKey: string; subagentEventsUrl: string } {
+): { sseUrl: string; timeoutMs: number; apiKey: string; subagentEventsUrl: string; requireSources: boolean } {
   let sseUrl = DEFAULT_SSE_URL;
   let timeoutMs = DEFAULT_TIMEOUT_MS;
   let apiKey = "";
+  let requireSources = false;
   if (pluginConfig && typeof pluginConfig === "object") {
     const cfg = pluginConfig as Record<string, unknown>;
     if (typeof cfg.baseUrl === "string" && cfg.baseUrl.trim()) {
@@ -51,8 +52,11 @@ function readConfig(
       // signal the 2026-08-20 enforcement gate is read from.
       apiKey = raw.startsWith("${") ? "" : raw;
     }
+    if (cfg.requireSources === true) {
+      requireSources = true;
+    }
   }
-  return { sseUrl, timeoutMs, apiKey, subagentEventsUrl: resolveSubagentEventsUrl(pluginConfig) };
+  return { sseUrl, timeoutMs, apiKey, subagentEventsUrl: resolveSubagentEventsUrl(pluginConfig), requireSources };
 }
 
 // iraop authenticates its HTTP API and MCP surface with the shared bearer token
@@ -316,6 +320,14 @@ function firstTextContent(result: { content?: unknown[] }) {
     .join("\n");
 }
 
+function isUsableSource(source: unknown): boolean {
+  if (!source || typeof source !== "object") return false;
+  const record = source as Record<string, unknown>;
+  if (typeof record.source_file !== "string" || !record.source_file.trim()) return false;
+  if (record.page_number === undefined || record.page_number === null) return true;
+  return Number.isInteger(record.page_number) && (record.page_number as number) >= 0;
+}
+
 function queryEvidenceProblem(mcpResult: unknown): string | null {
   const candidates: unknown[] = [];
   if (mcpResult && typeof mcpResult === "object") {
@@ -337,11 +349,7 @@ function queryEvidenceProblem(mcpResult: unknown): string | null {
   if (!response || typeof response.answer !== "string" || !response.answer.trim()) {
     return "IRAOP did not return a readable, nonempty research answer with document sources.";
   }
-  const hasSource = Array.isArray(response.sources) && response.sources.some((source) =>
-    source && typeof source === "object"
-    && typeof source.source_file === "string" && source.source_file.trim()
-    && Number.isInteger(source.page_number) && source.page_number > 0,
-  );
+  const hasSource = Array.isArray(response.sources) && response.sources.some(isUsableSource);
   return hasSource ? null : "IRAOP returned no usable document sources. The research is incomplete. "
     + "Do not present its answer as retrieved documentation or use it to justify a repair. "
     + "Missing sources do not establish that a collection is empty.";
@@ -362,7 +370,7 @@ export default definePluginEntry({
   name: "iraop Plugin",
   description: "MCP-SSE bridge from OpenClaw to the iraop (Sequoia) documentation retrieval agent.",
   register(api) {
-    const { sseUrl, timeoutMs, apiKey, subagentEventsUrl } = readConfig(api.pluginConfig);
+    const { sseUrl, timeoutMs, apiKey, subagentEventsUrl, requireSources } = readConfig(api.pluginConfig);
 
     api.registerTool({
       name: "iraop_query",
@@ -429,7 +437,7 @@ export default definePluginEntry({
             postSubagentEvent(subagent, "delta", message);
           });
           const openClawResult = toOpenClawResult(result);
-          const evidenceProblem = queryEvidenceProblem(result);
+          const evidenceProblem = requireSources ? queryEvidenceProblem(result) : null;
           if (evidenceProblem) {
             postSubagentEvent(subagent, "error", `IRA research incomplete: ${evidenceProblem}`);
             return {

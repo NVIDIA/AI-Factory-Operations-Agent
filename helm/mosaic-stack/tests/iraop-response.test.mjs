@@ -18,7 +18,7 @@ const queryPayload = (answer, sources = []) => ({
 const mcp = (payload) => ({ content: [{ type: "text", text: JSON.stringify(payload) }], isError: false });
 const sourceReference = { source_file: "control.pdf", page_number: 2, collection: "validation", doc_id: "control.pdf", url: "/api/v1/documents/control.pdf" };
 
-async function fixture(result, run) {
+async function fixture(result, run, extraConfig = {}) {
   const sessions = new Map();
   const events = [];
   let nextSession = 0;
@@ -57,7 +57,7 @@ async function fixture(result, run) {
   const base = `http://127.0.0.1:${server.address().port}`;
   const tools = new Map();
   plugin.register({
-    pluginConfig: { baseUrl: `${base}/mcp/sse`, timeoutMs: 3000, subagentEventsUrl: `${base}/events` },
+    pluginConfig: { baseUrl: `${base}/mcp/sse`, timeoutMs: 3000, subagentEventsUrl: `${base}/events`, ...extraConfig },
     registerTool: (tool) => tools.set(tool.name, tool),
   });
   try {
@@ -73,15 +73,26 @@ async function fixture(result, run) {
   return events;
 }
 
-async function query(result) {
+async function query(result, extraConfig = { requireSources: true }) {
   let value;
   const events = await fixture(result, async (tools) => {
     value = await tools.get("iraop_query").execute("validation-call", { question: "Read the indexed control document.", collections: ["validation"] });
-  });
+  }, extraConfig);
   return { value, events };
 }
 
-test("planning text without sources is incomplete and emits an error event", async () => {
+test("default config preserves legitimate zero-hit answers when requireSources is false", async () => {
+  const original = mcp(queryPayload("The indexed documents do not cover this topic.", []));
+  const { value, events } = await query(original, {});
+  assert.ok(!value.isError);
+  assert.deepEqual(value.details, original);
+  assert.notEqual(value.content, value.details.content);
+  assert.equal(value.content[1].text, original.content[0].text);
+  assert.ok(events.some((event) => event.phase === "complete"));
+  assert.ok(!events.some((event) => event.phase === "error"));
+});
+
+test("planning text without sources is incomplete and emits an error event when requireSources is enabled", async () => {
   const original = mcp(queryPayload("I will search for the document."));
   const { value, events } = await query(original);
   assert.equal(JSON.parse(value.content[0].text).status, "incomplete");
@@ -90,7 +101,7 @@ test("planning text without sources is incomplete and emits an error event", asy
   assert.ok(!events.some((event) => event.phase === "complete"));
 });
 
-test("fabricated source-free answer stays complete in details and is withheld from model content", async () => {
+test("fabricated source-free answer stays complete in details and is withheld from model content when requireSources is enabled", async () => {
   const answer = "Verified code: MVE-2026-1000002. " + "未经检索的原始输出。".repeat(600);
   const original = mcp(queryPayload(answer));
   const { value } = await query(original);
@@ -102,14 +113,28 @@ test("fabricated source-free answer stays complete in details and is withheld fr
 
 for (const [label, sources] of [
   ["missing", undefined], ["null", null], ["wrong type", "control.pdf"],
-  ["empty reference", [{}]], ["invalid page", [{ ...sourceReference, page_number: 0 }]],
+  ["empty reference", [{}]], ["blank filename", [{ ...sourceReference, source_file: "   " }]],
+  ["negative page", [{ ...sourceReference, page_number: -1 }]],
 ]) {
-  test(`research with ${label} sources is incomplete`, async () => {
+  test(`research with ${label} sources is incomplete when requireSources is enabled`, async () => {
     const payload = queryPayload("A factual claim.", sources);
     if (label === "missing") delete payload.sources;
     const { value } = await query(mcp(payload));
     assert.equal(JSON.parse(value.content[0].text).status, "incomplete");
     assert.match(value.content[0].text, /incomplete/);
+  });
+}
+
+for (const [label, source] of [
+  ["page_number 0 (non-PDF chunk)", { ...sourceReference, source_file: "runbook.md", page_number: 0 }],
+  ["omitted page_number", { source_file: "runbook.md", collection: "validation" }],
+]) {
+  test(`accepts source with ${label} when requireSources is enabled`, async () => {
+    const original = mcp(queryPayload("Documented procedure.", [source]));
+    const { value, events } = await query(original);
+    assert.ok(!value.isError);
+    assert.equal(value.content[1].text, original.content[0].text);
+    assert.ok(events.some((event) => event.phase === "complete"));
   });
 }
 
