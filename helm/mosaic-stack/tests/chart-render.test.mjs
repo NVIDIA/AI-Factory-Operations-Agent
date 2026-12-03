@@ -1479,6 +1479,47 @@ test("inference selection preserves provider reasoning contracts", () => {
   }
 });
 
+test("renders optional llm.timeoutSeconds and modelOptions compat/contextTokens into openclaw.json", () => {
+  const baseline = JSON.parse(
+    configMapBlock(render("--show-only", "templates/openclaw-seed-configmap.yaml"), "openclaw.json"),
+  );
+  assert.equal(baseline.models.providers.llm.timeoutSeconds, undefined);
+  assert.equal(baseline.models.providers.llm.models[0].contextTokens, undefined);
+  assert.equal(baseline.models.providers.llm.models[0].compat, undefined);
+
+  const compat = {
+    supportsDeveloperRole: false,
+    supportsReasoningEffort: true,
+    supportedReasoningEfforts: ["none", "low", "medium"],
+    reasoningEffortMap: { off: "none", high: "none" },
+  };
+  const custom = JSON.parse(
+    configMapBlock(
+      render(
+        "--show-only", "templates/openclaw-seed-configmap.yaml",
+        "--set", "llm.mode=external,llm.external.baseUrl=https://inference.example/v1,llm.external.model=gpt-5.4",
+        "--set", "llm.timeoutSeconds=300",
+        "--set", "llm.modelOptions.contextWindow=128000",
+        "--set", "llm.modelOptions.contextTokens=128000",
+        "--set-json", `llm.modelOptions.compat=${JSON.stringify(compat)}`,
+      ),
+      "openclaw.json",
+    ),
+  );
+  assert.equal(custom.models.providers.llm.timeoutSeconds, 300);
+  assert.equal(custom.models.providers.llm.models[0].contextWindow, 128000);
+  assert.equal(custom.models.providers.llm.models[0].contextTokens, 128000);
+  assert.deepEqual(custom.models.providers.llm.models[0].compat, compat);
+
+  const invalid = spawnSync(
+    "helm",
+    ["template", "mosaic", chart, "--set", "llm.timeoutSeconds=0"],
+    { encoding: "utf8" },
+  );
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr, /llm\.timeoutSeconds must be a positive integer/);
+});
+
 test("installs either the pinned or overridden sandbox archive with checksum verification", () => {
   const archive = "https://artifacts.example.test/openshell-source-build.tgz";
   const checksum = "a".repeat(64);

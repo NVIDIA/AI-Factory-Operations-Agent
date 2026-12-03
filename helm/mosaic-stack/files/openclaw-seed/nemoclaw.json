@@ -201,6 +201,9 @@
         "baseUrl": "${OPENCLAW_VLLM_BASE_URL}",
         "apiKey": "${VLLM_API_KEY}",
         "api": "openai-completions",
+        {{- if not (kindIs "invalid" .Values.llm.timeoutSeconds) }}
+        "timeoutSeconds": {{ int .Values.llm.timeoutSeconds }},
+        {{- end }}
         "request": {
           "allowPrivateNetwork": true
         },
@@ -219,8 +222,14 @@
               "cacheWrite": 0
             },
             "contextWindow": {{ $modelOptions.contextWindow }},
+            {{- with $modelOptions.contextTokens }}
+            "contextTokens": {{ int . }},
+            {{- end }}
             {{- with $modelOptions.thinkingLevelMap }}
             "thinkingLevelMap": {{ . | toJson }},
+            {{- end }}
+            {{- with $modelOptions.compat }}
+            "compat": {{ . | toJson }},
             {{- end }}
             "maxTokens": {{ $modelOptions.maxTokens }}
           }

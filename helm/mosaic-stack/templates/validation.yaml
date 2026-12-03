@@ -37,6 +37,11 @@
 {{- if not (has .Values.llm.mode (list "external" "vllm")) -}}
 {{- fail "llm.mode must be one of: external, vllm" -}}
 {{- end -}}
+{{- if not (kindIs "invalid" .Values.llm.timeoutSeconds) -}}
+{{- if or (not (or (kindIs "int" .Values.llm.timeoutSeconds) (kindIs "int64" .Values.llm.timeoutSeconds) (kindIs "float64" .Values.llm.timeoutSeconds))) (lt (int .Values.llm.timeoutSeconds) 1) -}}
+{{- fail "llm.timeoutSeconds must be a positive integer when set" -}}
+{{- end -}}
+{{- end -}}
 {{- if not (has .Values.modules.slurm.backend (list "auto" "vanilla" "bcm")) -}}
 {{- fail "modules.slurm.backend must be one of: auto, vanilla, bcm" -}}
 {{- end -}}
