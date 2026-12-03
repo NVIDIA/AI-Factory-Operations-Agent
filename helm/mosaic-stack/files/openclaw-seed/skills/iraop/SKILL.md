@@ -26,6 +26,8 @@ Research returns documentation, not observations of the running cluster. Before 
 
 Reuse an existing research answer until new live evidence creates a different question. Rephrasing the same question without new evidence does not advance the investigation.
 
+If `iraop_query` times out or returns a service/rate-limit error, report the failure clearly to the user (along with any collection or document names already retrieved) instead of blindly retrying `iraop_query` in the same turn.
+
 Default to `depth: "quick"` unless the user explicitly asks for deep research or the question needs a multi-step plan grounded in documentation. Use `depth: "deep"` for deployment-policy recommendations, operational plans, or questions that should synthesize multiple documents.
 
 If the user references uploaded knowledge, first use `iraop_list_collections` or pass the likely collection name to `iraop_query` when known.
