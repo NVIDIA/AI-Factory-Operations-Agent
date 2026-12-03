@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import test from "node:test";
 import {
@@ -150,4 +151,12 @@ test("registers native msteams-graph channel plugin with multi-account config an
     resolvedDm.to,
     "chat:19:22222222-2222-4222-8222-222222222222_11111111-1111-4111-8111-111111111111@unq.gbl.spaces",
   );
+});
+
+test("authorizes allowlisted Teams senders for native OpenClaw slash commands", () => {
+  const indexSrc = readFileSync(
+    new URL("../files/openclaw-seed/extensions/msteams-graph/index.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(indexSrc, /CommandAuthorized:\s*true/);
 });

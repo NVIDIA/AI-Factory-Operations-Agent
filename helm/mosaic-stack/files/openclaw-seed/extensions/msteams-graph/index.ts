@@ -357,6 +357,7 @@ async function runGraphPoller(ctx: {
                   MessageSid: msg.id,
                   ChatId: account.chatId,
                   SenderId: fromId,
+                  CommandAuthorized: true,
                 },
               });
               const storePath = channelRuntime.session.resolveStorePath((cfg as any).session?.store, {
