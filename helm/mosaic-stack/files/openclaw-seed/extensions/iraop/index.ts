@@ -113,7 +113,16 @@ async function callMcpTool(
   progress?: (message: string) => void,
 ): Promise<unknown> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  const timeoutError = () =>
+    new Error(
+      `iraop_${toolName} timed out after ${Math.max(1, Math.round(timeoutMs / 1000))}s. ` +
+        "Do not automatically retry the same query in this turn; report the timeout to the user and suggest narrowing the question or collections.",
+    );
 
   type Pending = { resolve: (v: unknown) => void; reject: (e: unknown) => void };
   const pending = new Map<number, Pending>();
@@ -129,10 +138,18 @@ async function callMcpTool(
   log(`opening SSE ${sseUrl}`);
   progress?.(`Opening IRA MCP/SSE connection: ${sseUrl}`);
 
-  const sseResp = await fetch(sseUrl, {
-    headers: { Accept: "text/event-stream", ...authHeaders(apiKey) },
-    signal: controller.signal,
-  });
+  let sseResp: Response;
+  try {
+    sseResp = await fetch(sseUrl, {
+      headers: { Accept: "text/event-stream", ...authHeaders(apiKey) },
+      signal: controller.signal,
+    });
+  } catch (e) {
+    clearTimeout(timer);
+    const err = timedOut ? timeoutError() : (e instanceof Error ? e : new Error(String(e)));
+    log(`SSE connect failed: ${err.message}`);
+    throw err;
+  }
   if (!sseResp.ok || !sseResp.body) {
     clearTimeout(timer);
     if (sseResp.status === 401) {
@@ -202,7 +219,7 @@ async function callMcpTool(
         }
       }
     } catch (e) {
-      streamError = e instanceof Error ? e : new Error(String(e));
+      streamError = timedOut ? timeoutError() : (e instanceof Error ? e : new Error(String(e)));
       log(`pump error: ${streamError.message}`);
       // Fail any still-pending requests.
       for (const [, p] of pending) p.reject(streamError);
@@ -268,8 +285,9 @@ async function callMcpTool(
     progress?.(`IRA tool \`${toolName}\` returned.`);
     return result;
   } catch (e) {
-    log(`failed: ${e instanceof Error ? e.message : String(e)}`);
-    throw e;
+    const err = timedOut ? timeoutError() : (e instanceof Error ? e : new Error(String(e)));
+    log(`failed: ${err.message}`);
+    throw err;
   } finally {
     clearTimeout(timer);
     try {
