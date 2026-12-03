@@ -122,7 +122,10 @@ kubernetes:
 
 llm:
   mode: vllm
-  # Optional primary-model metadata overrides, e.g. reasoning and token limits.
+  # Optional idle timeout (seconds) for models.providers.llm in openclaw.json.
+  # Null omits the field (OpenClaw default 120s).
+  timeoutSeconds: null
+  # Optional primary-model metadata overrides, e.g. reasoning, token limits (contextWindow/contextTokens/maxTokens), thinkingLevelMap, and compat.
   modelOptions: {}
   requestCompatibility:
     enabled: true
