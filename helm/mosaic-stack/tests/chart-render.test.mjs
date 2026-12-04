@@ -1506,9 +1506,6 @@ test("renders scoped artifact outlet and native cron scheduling only when explic
   assert.equal(defaultSeed.plugins.entries["automation-guard"].config.scheduleEnabled, false);
   assert.equal(defaultSeed.plugins.entries["automation-guard"].config.audit.enabled, false);
   assert.equal(defaultSeed.plugins.entries["automation-guard"].config.evidenceGate.mode, "off");
-  assert.ok(Array.isArray(defaultSeed.plugins.entries["automation-guard"].config.enabledConnectors));
-  assert.ok(defaultSeed.plugins.entries["automation-guard"].config.enabledConnectors.includes("kubernetes"));
-  assert.ok(!defaultSeed.plugins.entries["automation-guard"].config.enabledConnectors.includes("loki"));
   assert.equal(defaultSeed.plugins.entries["mosaic-artifacts"], undefined);
 
   const enabledArgs = [
@@ -1519,8 +1516,6 @@ test("renders scoped artifact outlet and native cron scheduling only when explic
     "--set", "modules.scheduling.evidenceGate.mode=warn",
     "--set", "modules.scheduling.evidenceGate.requireArtifact=true",
     "--set", "modules.scheduling.evidenceGate.requiredTools[0]=run_kubectl",
-    "--set", "modules.webSearch.enabled=true",
-    "--set-string", "observability.loki.url=http://loki.monitoring:3100",
     "--set", "openclaw.audit.enabled=true",
     "--set-string", "openclaw.audit.forwardUrl=http://mosaic-ui:3000/api/audit/events",
   ];
@@ -1535,8 +1530,6 @@ test("renders scoped artifact outlet and native cron scheduling only when explic
   assert.equal(enabledSeed.plugins.entries["automation-guard"].config.artifactEnabled, true);
   assert.equal(enabledSeed.plugins.entries["automation-guard"].config.scheduleEnabled, true);
   assert.deepEqual(enabledSeed.plugins.entries["automation-guard"].config.scheduleAllowedUserIds, ["U12345"]);
-  assert.ok(enabledSeed.plugins.entries["automation-guard"].config.enabledConnectors.includes("loki"));
-  assert.ok(enabledSeed.plugins.entries["automation-guard"].config.enabledConnectors.includes("web-search"));
   assert.deepEqual(enabledSeed.plugins.entries["automation-guard"].config.evidenceGate, {
     mode: "warn",
     requireReadTool: true,

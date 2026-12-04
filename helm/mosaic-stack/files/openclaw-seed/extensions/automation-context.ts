@@ -364,6 +364,47 @@ export function evaluateToolPolicy(
   return { decision: "allow", access };
 }
 
+const NON_CONNECTOR_PLUGINS = new Set([
+  "alert-automation",
+  "automation-guard",
+  "feishu",
+  "llm",
+  "mosaic-artifacts",
+  "msteams-graph",
+  "openshell",
+  "report-publisher",
+  "slack",
+]);
+
+export function detectEnabledConnectors(config: unknown): string[] {
+  if (!config || typeof config !== "object" || Array.isArray(config)) return [];
+  const cfg = config as {
+    plugins?: { entries?: Record<string, { enabled?: unknown; config?: Record<string, unknown> }> };
+    mcpServers?: Record<string, unknown>;
+  };
+  const out: string[] = [];
+  const entries = cfg.plugins?.entries;
+  if (entries && typeof entries === "object" && !Array.isArray(entries)) {
+    for (const [name, entry] of Object.entries(entries)) {
+      if (!entry || typeof entry !== "object" || entry.enabled !== true) continue;
+      const lower = name.trim().toLowerCase();
+      if (!lower || NON_CONNECTOR_PLUGINS.has(lower)) continue;
+      out.push(lower === "duckduckgo" || lower === "brave" ? "web-search" : lower);
+      if (lower === "observability" && typeof entry.config?.lokiUrl === "string" && entry.config.lokiUrl.trim()) {
+        out.push("loki");
+      }
+    }
+  }
+  const mcpServers = cfg.mcpServers;
+  if (mcpServers && typeof mcpServers === "object" && !Array.isArray(mcpServers)) {
+    for (const name of Object.keys(mcpServers).sort()) {
+      const lower = name.trim().toLowerCase();
+      if (lower) out.push(lower);
+    }
+  }
+  return Array.from(new Set(out));
+}
+
 export function formatRuntimeCapabilitiesContext(
   policy: ScopedPolicyConfig,
   context: ToolContext,

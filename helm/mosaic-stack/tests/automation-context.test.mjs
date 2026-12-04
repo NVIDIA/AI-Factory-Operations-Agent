@@ -12,6 +12,7 @@ import {
   contextAllowsMutation,
   contextAllowsSchedule,
   contextSkipsApproval,
+  detectEnabledConnectors,
   evaluateToolPolicy,
   formatRuntimeCapabilitiesContext,
   isInfraMutatingTool,
@@ -254,4 +255,36 @@ test("classifies artifact and schedule tools in dedicated scopes without looseni
   assert.match(capsWithConnectors, /including the enabled connectors listed above plus file read/);
   assert.match(capsWithConnectors, /A policy denial on one tool \(e\.g\., exec\) does not disable other read-only connectors/);
   assert.match(capsWithConnectors, /Authoritative\./);
+});
+
+test("detectEnabledConnectors derives active connectors from runtime OpenClaw config", () => {
+  const connectors = detectEnabledConnectors({
+    plugins: {
+      entries: {
+        "automation-guard": { enabled: true },
+        llm: { enabled: true },
+        openshell: { enabled: true },
+        "mosaic-artifacts": { enabled: true },
+        slack: { enabled: true },
+        kubernetes: { enabled: true },
+        observability: { enabled: true, config: { lokiUrl: "http://loki:3100" } },
+        grafana: { enabled: true },
+        iraop: { enabled: true },
+        bcm: { enabled: false },
+        duckduckgo: { enabled: true },
+      },
+    },
+    mcpServers: {
+      "runai-ops": { url: "http://mcp-runai-ops:8080/mcp" },
+    },
+  });
+  assert.deepEqual(connectors, [
+    "kubernetes",
+    "observability",
+    "loki",
+    "grafana",
+    "iraop",
+    "web-search",
+    "runai-ops",
+  ]);
 });
