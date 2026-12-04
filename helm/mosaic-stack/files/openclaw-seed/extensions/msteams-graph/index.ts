@@ -325,7 +325,7 @@ async function runGraphPoller(ctx: {
         });
         const sessionKey = route.sessionKey;
         const botGuard = isAppSender
-          ? `[Peer AI application message from ${fromName}; answer in read-only mode and do not @-mention ${fromName} back.]\n\n`
+          ? `[Peer AI application message from ${fromName}; answer using available read-only tools/connectors and do not @-mention ${fromName} back.]\n\n`
           : "";
         const agentPrompt = `${botGuard}${quotedContext}${inputText}`;
 
