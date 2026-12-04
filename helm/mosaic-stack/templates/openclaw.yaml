@@ -431,20 +431,60 @@ spec:
               cat > /tools/openshell <<'EOF'
               #!/bin/sh
               set -eu
-              real=/tools/openshell.real
+              real=${OPENSHELL_REAL_BIN:-/tools/openshell.real}
               previous=
               sandbox_name=
               is_create=false
+              is_upload=false
               has_command=false
+              upload_stage=0
+              upload_name=
+              upload_src=
+              upload_dest=
+              skip_next=false
               for argument in "$@"; do
+                if [ "$is_upload" = true ]; then
+                  if [ "$skip_next" = true ]; then
+                    skip_next=false
+                  else
+                    case "$argument" in
+                      -g|--gateway|--gateway-endpoint) skip_next=true ;;
+                      -*) ;;
+                      *)
+                        upload_stage=$((upload_stage + 1))
+                        if [ "$upload_stage" -eq 1 ]; then
+                          upload_name=$argument
+                        elif [ "$upload_stage" -eq 2 ]; then
+                          upload_src=$argument
+                        elif [ "$upload_stage" -eq 3 ]; then
+                          upload_dest=$argument
+                        fi
+                        ;;
+                    esac
+                  fi
+                fi
                 if [ "$previous" = sandbox ] && [ "$argument" = create ]; then
                   is_create=true
+                elif [ "$previous" = sandbox ] && [ "$argument" = upload ]; then
+                  is_upload=true
                 elif [ "$previous" = --name ]; then
                   sandbox_name=$argument
                 fi
                 [ "$argument" = -- ] && has_command=true
                 previous=$argument
               done
+              if [ "$is_upload" = true ]; then
+                "$real" "$@"
+                if [ -n "$upload_name" ] && [ -n "$upload_src" ] && [ -n "$upload_dest" ] && [ -d "$upload_src" ]; then
+                  upload_base=$(basename "$upload_src")
+                  case "$upload_base" in
+                    openclaw-openshell-upload-*)
+                      "$real" sandbox exec --name "$upload_name" -- sh -c 'nested="$1/$2"; if [ -d "$nested" ]; then cp -a "$nested/." "$1/" && rm -rf "$nested"; fi' _ "$upload_dest" "$upload_base"
+                      ;;
+                  esac
+                fi
+                exit 0
+              fi
               if [ "$is_create" != true ]; then
                 exec "$real" "$@"
               fi
