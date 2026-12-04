@@ -11,6 +11,7 @@ import {
   renderMarkdownToTeamsHtmlParts,
 } from "../files/openclaw-seed/extensions/msteams-graph/format.ts";
 import {
+  buildGraphMentionPayload,
   extractGroupMentionInput,
   extractQuotedBotMessageIds,
 } from "../files/openclaw-seed/extensions/msteams-graph/graph.ts";
@@ -186,4 +187,31 @@ test("extracts mentions and text from Adaptive Card attachments sent by allowlis
   };
   const extracted = extractGroupMentionInput(cardMsg, botId);
   assert.equal(extracted, "Hello.\n\nWhat are the main components?");
+});
+
+test("builds valid Microsoft Graph chatMessageMention payload for peer bot replies", () => {
+  const payload = buildGraphMentionPayload("<p>Live check complete.</p>", {
+    kind: "application",
+    id: "22222222-2222-4222-8222-222222222222",
+    displayName: "Peer AI <Bot>",
+  });
+  assert.deepEqual(payload, {
+    body: {
+      contentType: "html",
+      content: '<p><at id="0">Peer AI &lt;Bot&gt;</at></p>\n<p>Live check complete.</p>',
+    },
+    mentions: [
+      {
+        id: 0,
+        mentionText: "Peer AI <Bot>",
+        mentioned: {
+          application: {
+            id: "22222222-2222-4222-8222-222222222222",
+            displayName: "Peer AI <Bot>",
+            applicationIdentityType: "bot",
+          },
+        },
+      },
+    ],
+  });
 });

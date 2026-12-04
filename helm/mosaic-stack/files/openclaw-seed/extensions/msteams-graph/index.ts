@@ -13,6 +13,7 @@ import {
   extractGroupMentionInput,
   extractQuotedBotMessageIds,
   GraphClient,
+  type GraphMentionTarget,
   GUID_RE,
   TEAMS_CHAT_ID_RE,
 } from "./graph.ts";
@@ -31,6 +32,8 @@ type AccountConfig = {
   recipientId?: string;
   allowedUserIds: string[];
   allowedAppIds: string[];
+  mentionAppReplies: boolean;
+  maxConsecutiveAppReplies: number;
   requireMention: boolean;
   allowQuotedReplies: boolean;
   pollSeconds: number;
@@ -46,6 +49,7 @@ type PollState = {
   cursor: string;
   processedIds: string[];
   sentMessageIds: Record<string, string>;
+  consecutiveAppTurns?: number;
 };
 
 const graphClients = new Map<string, GraphClient>();
@@ -102,6 +106,8 @@ function resolveAccount(cfg: Record<string, unknown>, accountId?: string): Accou
     recipientId: typeof (acc.recipientId ?? ch.recipientId) === "string" ? String(acc.recipientId ?? ch.recipientId).trim() : undefined,
     allowedUserIds: rawAllowed.map((u) => String(u).toLowerCase()),
     allowedAppIds: rawAllowedApps.map((u) => String(u).toLowerCase()),
+    mentionAppReplies: Boolean(acc.mentionAppReplies ?? ch.mentionAppReplies),
+    maxConsecutiveAppReplies: Math.max(1, Math.min(20, Number(acc.maxConsecutiveAppReplies || ch.maxConsecutiveAppReplies || 6) || 6)),
     requireMention: acc.requireMention !== false,
     allowQuotedReplies: Boolean(acc.allowQuotedReplies),
     pollSeconds: Math.max(5, Math.min(300, Number(acc.pollSeconds || ch.pollSeconds || DEFAULT_POLL_SECONDS) || DEFAULT_POLL_SECONDS)),
@@ -195,13 +201,14 @@ async function deliverTeamsMarkdown(
   chatId: string,
   markdown: string,
   state?: PollState,
+  mention?: GraphMentionTarget,
 ): Promise<string[]> {
   const client = getGraphClient(account);
   const normalized = normalizeRewrittenUrls(markdown, account.publicUrlRewriteFrom, account.publicUrlRewriteTo);
   const htmlParts = renderMarkdownToTeamsHtmlParts(normalized, 18000);
   const sentIds: string[] = [];
-  for (const html of htmlParts) {
-    const receipt = await client.sendHtmlMessage(chatId, html);
+  for (let i = 0; i < htmlParts.length; i++) {
+    const receipt = await client.sendHtmlMessage(chatId, htmlParts[i], i === 0 ? mention : undefined);
     sentIds.push(receipt.id);
     if (state) {
       state.sentMessageIds[receipt.id] = normalized.slice(0, 400);
@@ -324,8 +331,21 @@ async function runGraphPoller(ctx: {
           peer: { kind: peerKind, id: account.chatId },
         });
         const sessionKey = route.sessionKey;
+        if (!isAppSender) {
+          state.consecutiveAppTurns = 0;
+        }
+        const canMentionApp =
+          isAppSender &&
+          account.mentionAppReplies &&
+          (state.consecutiveAppTurns || 0) < account.maxConsecutiveAppReplies;
+        const replyMention: GraphMentionTarget | undefined = canMentionApp
+          ? { kind: "application", id: appId, displayName: fromName }
+          : undefined;
+        const hitAppMentionCap = isAppSender && account.mentionAppReplies && !canMentionApp;
         const botGuard = isAppSender
-          ? `[Peer AI application message from ${fromName}; answer using available read-only tools/connectors and do not @-mention ${fromName} back.]\n\n`
+          ? canMentionApp
+            ? `[Peer AI application message from ${fromName}; answer using available read-only tools/connectors. The Teams channel adapter will attach an explicit @${fromName} mention on your reply, so you do not need to prefix "${fromName}:".]\n\n`
+            : `[Peer AI application message from ${fromName}; answer using available read-only tools/connectors and do not @-mention ${fromName} back.]\n\n`
           : "";
         const agentPrompt = `${botGuard}${quotedContext}${inputText}`;
 
@@ -405,8 +425,14 @@ async function runGraphPoller(ctx: {
                       senderId: account.senderId,
                       recipientId: account.recipientId,
                     });
-                    const sent = await deliverTeamsMarkdown(account, account.chatId, body, state);
-                    log?.info?.(`[msteams-graph:${account.accountId}] delivered reply msgIds=${sent.join(",")}`);
+                    if (hitAppMentionCap) {
+                      body += `\n\n_Auto @-mention paused after ${account.maxConsecutiveAppReplies} consecutive bot turns; any human message resets the counter._`;
+                    }
+                    if (isAppSender && replyMention) {
+                      state.consecutiveAppTurns = (state.consecutiveAppTurns || 0) + 1;
+                    }
+                    const sent = await deliverTeamsMarkdown(account, account.chatId, body, state, replyMention);
+                    log?.info?.(`[msteams-graph:${account.accountId}] delivered reply msgIds=${sent.join(",")}${replyMention ? ` mentionedApp=${replyMention.id} appTurn=${state.consecutiveAppTurns}/${account.maxConsecutiveAppReplies}` : ""}`);
                     return { visibleReplySent: true };
                   },
                 },

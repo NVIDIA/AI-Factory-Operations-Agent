@@ -16,6 +16,30 @@ export type GraphCredentials = {
   clientSecret?: string;
 };
 
+export type GraphMentionTarget = {
+  kind: "application" | "user";
+  id: string;
+  displayName: string;
+};
+
+function escapeMentionHtml(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+export function buildGraphMentionPayload(html: string, target: GraphMentionTarget): Record<string, unknown> {
+  const displayName = target.displayName.trim() || target.id;
+  const mentionBlock = `<p><at id="0">${escapeMentionHtml(displayName)}</at></p>`;
+  const mentioned =
+    target.kind === "application"
+      ? { application: { id: target.id, displayName, applicationIdentityType: "bot" } }
+      : { user: { id: target.id, displayName, userIdentityType: "aadUser" } };
+  return {
+    body: { contentType: "html", content: `${mentionBlock}
+${html}` },
+    mentions: [{ id: 0, mentionText: displayName, mentioned }],
+  };
+}
+
 export type GraphMessage = {
   id: string;
   createdDateTime: string;
@@ -153,11 +177,24 @@ export class GraphClient {
     return new Set(ids);
   }
 
-  async sendHtmlMessage(chatId: string, html: string): Promise<{ id: string }> {
+  async sendHtmlMessage(chatId: string, html: string, mention?: GraphMentionTarget): Promise<{ id: string }> {
     const chatPath = `/v1.0/chats/${encodeURIComponent(chatId)}/messages`;
-    const receipt = await this.request<{ id?: string }>(chatPath, "POST", {
-      body: { contentType: "html", content: html },
-    });
+    let receipt: { id?: string };
+    if (mention) {
+      try {
+        receipt = await this.request<{ id?: string }>(chatPath, "POST", buildGraphMentionPayload(html, mention));
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!msg.includes("msteams_graph_http_400_")) throw err;
+        receipt = await this.request<{ id?: string }>(chatPath, "POST", {
+          body: { contentType: "html", content: html },
+        });
+      }
+    } else {
+      receipt = await this.request<{ id?: string }>(chatPath, "POST", {
+        body: { contentType: "html", content: html },
+      });
+    }
     if (!receipt.id) throw new Error("msteams_graph_missing_send_receipt");
     return { id: receipt.id };
   }

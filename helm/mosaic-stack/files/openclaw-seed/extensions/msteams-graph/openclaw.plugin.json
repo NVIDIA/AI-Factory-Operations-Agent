@@ -95,6 +95,14 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "mentionAppReplies": {
+                  "type": "boolean"
+                },
+                "maxConsecutiveAppReplies": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 20
                 }
               }
             }
