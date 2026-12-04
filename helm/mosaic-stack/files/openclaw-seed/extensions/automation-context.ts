@@ -129,6 +129,7 @@ export type ScopedPolicyConfig = {
   scheduleEnabled: boolean;
   scheduleAllowedUserIds: Iterable<string>;
   scheduleAllowWebUi?: boolean;
+  enabledConnectors?: Iterable<string>;
 };
 
 export type PolicyDecision =
@@ -380,10 +381,24 @@ export function formatRuntimeCapabilitiesContext(
   if (!automated && contextAllowsMutation(policy.editEnabled, context)) {
     capabilities.push("infra_edit", "workspace_write");
   }
+  const connectors = Array.from(
+    new Set(
+      Array.from(policy.enabledConnectors ?? [], item => String(item).trim().toLowerCase()).filter(Boolean),
+    ),
+  );
+  const connectorPhrase = connectors.length
+    ? " (including the enabled connectors listed above plus file read)"
+    : "";
+  const tierGuidance =
+    `Capability tiers: 'read' permits ALL registered read-only inspection and connector tools in this session${connectorPhrase}, not only file reads; ` +
+    `'artifact' permits artifact_write/artifact_list. Only mutating infrastructure or workspace-write calls require Edit/Auto mode. ` +
+    `A policy denial on one tool (e.g., exec) does not disable other read-only connectors.`;
   return [
     "[Runtime Context]",
     `ai_factory_operations_agent_access_mode=${mode}`,
     `ai_factory_operations_agent_capabilities=${capabilities.join(",")}`,
+    ...(connectors.length ? [`ai_factory_operations_agent_connectors=${connectors.join(",")}`] : []),
+    tierGuidance,
     ...(note ? [note] : []),
   ].join("\n");
 }

@@ -42,6 +42,9 @@ export default definePluginEntry({
     const scheduleAllowedUserIds = Array.isArray(pluginConfig.scheduleAllowedUserIds)
       ? pluginConfig.scheduleAllowedUserIds.filter((id): id is string => typeof id === "string" && id.length > 0)
       : [];
+    const enabledConnectors = Array.isArray(pluginConfig.enabledConnectors)
+      ? pluginConfig.enabledConnectors.filter((name): name is string => typeof name === "string" && name.trim().length > 0)
+      : [];
     const hitl = pluginConfig.hitl !== false;
     const approvalTimeoutMs = typeof pluginConfig.approvalTimeoutMs === "number"
       ? pluginConfig.approvalTimeoutMs
@@ -57,6 +60,7 @@ export default definePluginEntry({
       scheduleEnabled,
       scheduleAllowedUserIds,
       scheduleAllowWebUi,
+      enabledConnectors,
     };
     const auditEmitter = new GatewayAuditEmitter(parseGatewayAuditConfig(pluginConfig.audit));
     const evidenceGate = parseEvidenceGateConfig(pluginConfig.evidenceGate);

@@ -238,4 +238,20 @@ test("classifies artifact and schedule tools in dedicated scopes without looseni
   const capsHeader = formatRuntimeCapabilitiesContext(policy, webCtx);
   assert.match(capsHeader, /ai_factory_operations_agent_access_mode=view/);
   assert.match(capsHeader, /ai_factory_operations_agent_capabilities=read,artifact,schedule/);
+  assert.doesNotMatch(capsHeader, /ai_factory_operations_agent_connectors=/);
+  assert.match(capsHeader, /'read' permits ALL registered read-only inspection and connector tools/);
+  assert.match(capsHeader, /not only file reads/);
+
+  const capsWithConnectors = formatRuntimeCapabilitiesContext(
+    {
+      ...policy,
+      enabledConnectors: ["kubernetes", "observability", "Kubernetes", "iraop", "hardware-agent"],
+    },
+    webCtx,
+    "Authoritative.",
+  );
+  assert.match(capsWithConnectors, /ai_factory_operations_agent_connectors=kubernetes,observability,iraop,hardware-agent/);
+  assert.match(capsWithConnectors, /including the enabled connectors listed above plus file read/);
+  assert.match(capsWithConnectors, /A policy denial on one tool \(e\.g\., exec\) does not disable other read-only connectors/);
+  assert.match(capsWithConnectors, /Authoritative\./);
 });

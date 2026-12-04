@@ -42,6 +42,18 @@
 {{- end -}}
 {{- $_ := set $managedMcpServers $name $mcp -}}
 {{- end -}}
+{{- $enabledConnectors := list -}}
+{{- if .Values.modules.kubernetes.enabled -}}{{- $enabledConnectors = append $enabledConnectors "kubernetes" -}}{{- end -}}
+{{- if .Values.modules.observability.enabled -}}{{- $enabledConnectors = append $enabledConnectors "observability" -}}{{- end -}}
+{{- if and .Values.modules.observability.enabled .Values.observability.loki.url -}}{{- $enabledConnectors = append $enabledConnectors "loki" -}}{{- end -}}
+{{- if and .Values.modules.observability.enabled .Values.modules.grafana.enabled -}}{{- $enabledConnectors = append $enabledConnectors "grafana" -}}{{- end -}}
+{{- if .Values.modules.research.enabled -}}{{- $enabledConnectors = append $enabledConnectors "iraop" -}}{{- end -}}
+{{- if and .Values.modules.diagnostics.enabled .Values.diagnosticAgent.enabled -}}{{- $enabledConnectors = append $enabledConnectors "hardware-agent" -}}{{- end -}}
+{{- if eq (include "mosaic-stack.bcmEnabled" .) "true" -}}{{- $enabledConnectors = append $enabledConnectors "bcm" -}}{{- end -}}
+{{- if or (eq (include "mosaic-stack.slurmEvidenceEnabled" .) "true") (eq (include "mosaic-stack.slurmBcmEnabled" .) "true") -}}{{- $enabledConnectors = append $enabledConnectors "slurm" -}}{{- end -}}
+{{- if and .Values.modules.edit.enabled .Values.modules.edit.ssh.enabled -}}{{- $enabledConnectors = append $enabledConnectors "remote-ssh" -}}{{- end -}}
+{{- if .Values.modules.webSearch.enabled -}}{{- $enabledConnectors = append $enabledConnectors "web-search" -}}{{- end -}}
+{{- range $name := (keys $managedMcpServers | sortAlpha) -}}{{- $enabledConnectors = append $enabledConnectors $name -}}{{- end -}}
 {
   "gateway": {
     "mode": "local",
@@ -267,6 +279,7 @@
           "scheduleEnabled": {{ .Values.modules.scheduling.enabled }},
           "scheduleAllowWebUi": {{ .Values.modules.scheduling.allowWebUi }},
           "scheduleAllowedUserIds": {{ .Values.modules.scheduling.allowedUserIds | toJson }},
+          "enabledConnectors": {{ $enabledConnectors | toJson }},
           "audit": {
             "enabled": {{ .Values.openclaw.audit.enabled }},
             "logPath": {{ .Values.openclaw.audit.logPath | quote }},
