@@ -22,28 +22,80 @@
         "type": "object",
         "additionalProperties": true,
         "properties": {
-          "enabled": { "type": "boolean" },
-          "defaultAccount": { "type": "string" },
-          "senderId": { "type": "string" },
-          "senderUpn": { "type": "string" },
-          "pollSeconds": { "type": "integer", "minimum": 5, "maximum": 300 },
-          "publicUrlRewriteFrom": { "type": "array", "items": { "type": "string" } },
-          "publicUrlRewriteTo": { "type": "string" },
+          "enabled": {
+            "type": "boolean"
+          },
+          "defaultAccount": {
+            "type": "string"
+          },
+          "senderId": {
+            "type": "string"
+          },
+          "senderUpn": {
+            "type": "string"
+          },
+          "pollSeconds": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 300
+          },
+          "publicUrlRewriteFrom": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "publicUrlRewriteTo": {
+            "type": "string"
+          },
           "accounts": {
             "type": "object",
             "additionalProperties": {
               "type": "object",
               "additionalProperties": true,
               "properties": {
-                "enabled": { "type": "boolean" },
-                "name": { "type": "string" },
-                "chatId": { "type": "string" },
-                "chatType": { "type": "string", "enum": ["oneOnOne", "group"] },
-                "recipientId": { "type": "string" },
-                "allowedUserIds": { "type": "array", "items": { "type": "string" } },
-                "requireMention": { "type": "boolean" },
-                "allowQuotedReplies": { "type": "boolean" },
-                "pollSeconds": { "type": "integer", "minimum": 5, "maximum": 300 }
+                "enabled": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "chatId": {
+                  "type": "string"
+                },
+                "chatType": {
+                  "type": "string",
+                  "enum": [
+                    "oneOnOne",
+                    "group"
+                  ]
+                },
+                "recipientId": {
+                  "type": "string"
+                },
+                "allowedUserIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "requireMention": {
+                  "type": "boolean"
+                },
+                "allowQuotedReplies": {
+                  "type": "boolean"
+                },
+                "pollSeconds": {
+                  "type": "integer",
+                  "minimum": 5,
+                  "maximum": 300
+                },
+                "allowedAppIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
               }
             }
           }

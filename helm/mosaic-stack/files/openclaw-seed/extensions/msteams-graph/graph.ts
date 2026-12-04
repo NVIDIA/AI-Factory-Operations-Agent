@@ -22,9 +22,12 @@ export type GraphMessage = {
   deletedDateTime?: string | null;
   messageType?: string;
   chatId?: string;
-  from?: { user?: { id?: string; displayName?: string } };
+  from?: {
+    user?: { id?: string; displayName?: string };
+    application?: { id?: string; displayName?: string };
+  };
   body?: { contentType?: string; content?: string };
-  mentions?: Array<{ id?: number; mentioned?: { user?: { id?: string; displayName?: string } } }>;
+  mentions?: Array<{ id?: number; mentionText?: string; mentioned?: { user?: { id?: string; displayName?: string } } }>;
   attachments?: Array<{ id?: string; contentType?: string; content?: string }>;
 };
 
@@ -178,27 +181,102 @@ export class GraphClient {
   }
 }
 
+function collectAdaptiveCardText(node: unknown, out: string[]): void {
+  if (!node || typeof node !== "object") return;
+  if (Array.isArray(node)) {
+    for (const item of node) collectAdaptiveCardText(item, out);
+    return;
+  }
+  const obj = node as Record<string, unknown>;
+  if (obj.isSubtle === true) return;
+  if (obj.type === "TextBlock" && typeof obj.text === "string" && obj.text.trim()) {
+    out.push(obj.text);
+    return;
+  }
+  if (obj.type === "RichTextBlock" && Array.isArray(obj.inlines)) {
+    const line = obj.inlines
+      .map((inline) => (typeof inline === "string" ? inline : typeof (inline as { text?: unknown })?.text === "string" ? String((inline as { text: string }).text) : ""))
+      .join("")
+      .trim();
+    if (line) out.push(line);
+    return;
+  }
+  for (const key of ["body", "items", "columns", "card"]) {
+    if (key in obj) collectAdaptiveCardText(obj[key], out);
+  }
+}
+
+export function extractAdaptiveCardText(message: GraphMessage): string {
+  const { body, attachments } = message;
+  if (!Array.isArray(attachments) || !attachments.length) return "";
+  const bodyHtml = typeof body?.content === "string" ? body.content : "";
+  const tags = bodyHtml.matchAll(/<attachment\s+id\s*=\s*(?:"([^"]+)"|'([^']+)')\s*(?:\/>|>\s*<\/attachment\s*>)/gi);
+  const bodyIds = new Set(Array.from(tags, ([, d, s]) => d ?? s));
+  const chunks: string[] = [];
+  for (const att of attachments) {
+    if (att?.contentType !== "application/vnd.microsoft.card.adaptive" || typeof att.content !== "string") continue;
+    if (bodyIds.size && att.id && !bodyIds.has(att.id)) continue;
+    try {
+      const card = JSON.parse(att.content) as unknown;
+      collectAdaptiveCardText(card, chunks);
+    } catch {
+      continue;
+    }
+  }
+  return chunks.join("\n\n").trim();
+}
+
 export function extractGroupMentionInput(message: GraphMessage, senderId: string): string | null {
   if (message.body?.contentType !== "html" || !Array.isArray(message.mentions)) return null;
   const senderLower = senderId.toLowerCase();
+  const botMentions = message.mentions.filter((m) => m.mentioned?.user?.id?.toLowerCase() === senderLower);
+  if (!botMentions.length) return null;
+
   const ids = new Set(
-    message.mentions
-      .filter((m) => Number.isInteger(m.id) && (m.id as number) >= 0 && m.mentioned?.user?.id?.toLowerCase() === senderLower)
+    botMentions
+      .filter((m) => Number.isInteger(m.id) && (m.id as number) >= 0)
       .map((m) => String(m.id)),
   );
-  if (!ids.size) return null;
-  let mentioned = false;
-  const stripped = String(message.body.content || "").replace(
-    /<at\b[^>]*\bid\s*=\s*(?:"([0-9]+)"|'([0-9]+)'|([0-9]+))[^>]*>[\s\S]*?<\/at>/gi,
-    (whole, a?: string, b?: string, c?: string) => {
-      if (!ids.has(a ?? b ?? c ?? "")) return whole;
-      mentioned = true;
-      return "";
-    },
+  if (ids.size) {
+    let mentioned = false;
+    const stripped = String(message.body.content || "").replace(
+      /<at\b[^>]*\bid\s*=\s*(?:"([0-9]+)"|'([0-9]+)'|([0-9]+))[^>]*>[\s\S]*?<\/at>/gi,
+      (whole, a?: string, b?: string, c?: string) => {
+        if (!ids.has(a ?? b ?? c ?? "")) return whole;
+        mentioned = true;
+        return "";
+      },
+    );
+    if (mentioned) {
+      const text = plainTextFromGraphBody({ contentType: "html", content: stripped });
+      if (text) return text;
+    }
+  }
+
+  const cardText = extractAdaptiveCardText(message);
+  if (!cardText) return null;
+  const mentionNames = new Set(
+    botMentions
+      .flatMap((m) => [m.mentionText, m.mentioned?.user?.displayName])
+      .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+      .map((v) => v.trim().toLowerCase()),
   );
-  if (!mentioned) return null;
-  const text = plainTextFromGraphBody({ contentType: "html", content: stripped });
-  return text || null;
+  let cardMentioned = false;
+  const strippedCard = cardText.replace(/<at\b[^>]*>([\s\S]*?)<\/at>/gi, (whole, inner: string) => {
+    const cleanInner = inner.trim().toLowerCase();
+    if (!mentionNames.size || mentionNames.has(cleanInner)) {
+      cardMentioned = true;
+      return "";
+    }
+    return whole;
+  });
+  if (!cardMentioned) {
+    const lowerCard = cardText.toLowerCase();
+    const matchedName = Array.from(mentionNames).find((n) => lowerCard.includes(n));
+    if (!matchedName) return null;
+  }
+  const cleaned = strippedCard.replace(/[ \t]+/g, " ").replace(/\n[ \t]+/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  return cleaned || null;
 }
 
 export function extractQuotedBotMessageIds(message: GraphMessage, senderId: string): string[] {

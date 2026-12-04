@@ -153,10 +153,37 @@ test("registers native msteams-graph channel plugin with multi-account config an
   );
 });
 
-test("authorizes allowlisted Teams senders for native OpenClaw slash commands", () => {
+test("authorizes allowlisted human Teams senders for slash commands while restricting app senders", () => {
   const indexSrc = readFileSync(
     new URL("../files/openclaw-seed/extensions/msteams-graph/index.ts", import.meta.url),
     "utf8",
   );
-  assert.match(indexSrc, /CommandAuthorized:\s*true/);
+  assert.match(indexSrc, /CommandAuthorized:\s*!isAppSender/);
+  assert.match(indexSrc, /account\.allowedAppIds\.includes\(appId\)/);
+});
+
+test("extracts mentions and text from Adaptive Card attachments sent by allowlisted peer bots", () => {
+  const botId = "11111111-1111-4111-8111-111111111111";
+  const cardMsg = {
+    id: "m-card",
+    createdDateTime: "2026-12-04T02:28:20Z",
+    from: { application: { id: "22222222-2222-4222-8222-222222222222", displayName: "Peer AI" } },
+    mentions: [{ mentionText: "svc-mosaic", mentioned: { user: { id: botId, displayName: "svc-mosaic" } } }],
+    body: { contentType: "html", content: '<attachment id="card-1"></attachment>' },
+    attachments: [
+      {
+        id: "card-1",
+        contentType: "application/vnd.microsoft.card.adaptive",
+        content: JSON.stringify({
+          type: "AdaptiveCard",
+          body: [
+            { type: "TextBlock", text: 'Hello.\n\n<at id="0">svc-mosaic</at> What are the main components?' },
+            { type: "ColumnSet", columns: [{ type: "Column", items: [{ type: "TextBlock", isSubtle: true, text: "Org footer" }] }] },
+          ],
+        }),
+      },
+    ],
+  };
+  const extracted = extractGroupMentionInput(cardMsg, botId);
+  assert.equal(extracted, "Hello.\n\nWhat are the main components?");
 });

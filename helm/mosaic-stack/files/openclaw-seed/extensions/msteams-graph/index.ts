@@ -30,6 +30,7 @@ type AccountConfig = {
   senderUpn: string;
   recipientId?: string;
   allowedUserIds: string[];
+  allowedAppIds: string[];
   requireMention: boolean;
   allowQuotedReplies: boolean;
   pollSeconds: number;
@@ -87,6 +88,7 @@ function resolveAccount(cfg: Record<string, unknown>, accountId?: string): Accou
   const acc = accounts[id] || {};
   const chatType: "oneOnOne" | "group" = acc.chatType === "group" || ch.chatType === "group" ? "group" : "oneOnOne";
   const rawAllowed = Array.isArray(acc.allowedUserIds) ? acc.allowedUserIds : Array.isArray(ch.allowedUserIds) ? ch.allowedUserIds : [];
+  const rawAllowedApps = Array.isArray(acc.allowedAppIds) ? acc.allowedAppIds : Array.isArray(ch.allowedAppIds) ? ch.allowedAppIds : [];
   const rawFrom = Array.isArray(ch.publicUrlRewriteFrom) ? ch.publicUrlRewriteFrom.map(String) : [];
 
   return {
@@ -99,6 +101,7 @@ function resolveAccount(cfg: Record<string, unknown>, accountId?: string): Accou
     senderUpn: String(acc.senderUpn || ch.senderUpn || "").trim(),
     recipientId: typeof (acc.recipientId ?? ch.recipientId) === "string" ? String(acc.recipientId ?? ch.recipientId).trim() : undefined,
     allowedUserIds: rawAllowed.map((u) => String(u).toLowerCase()),
+    allowedAppIds: rawAllowedApps.map((u) => String(u).toLowerCase()),
     requireMention: acc.requireMention !== false,
     allowQuotedReplies: Boolean(acc.allowQuotedReplies),
     pollSeconds: Math.max(5, Math.min(300, Number(acc.pollSeconds || ch.pollSeconds || DEFAULT_POLL_SECONDS) || DEFAULT_POLL_SECONDS)),
@@ -268,19 +271,26 @@ async function runGraphPoller(ctx: {
         if (!Number.isFinite(createdMs) || createdMs < Date.parse(state.activatedAt)) continue;
         if (processedSet.has(msg.id) || msg.deletedDateTime || msg.messageType !== "message") continue;
 
-        const fromId = msg.from?.user?.id?.toLowerCase() || "";
-        const fromName = msg.from?.user?.displayName || fromId;
+        const userId = msg.from?.user?.id?.toLowerCase() || "";
+        const appId = !userId ? (msg.from?.application?.id?.toLowerCase() || "") : "";
+        const isAppSender = Boolean(appId);
+        const fromId = userId || appId;
+        const fromName = msg.from?.user?.displayName || msg.from?.application?.displayName || fromId;
         if (!fromId || fromId === account.senderId.toLowerCase()) continue;
 
         let inputText: string | null = null;
         let quotedContext = "";
 
         if (account.chatType === "group") {
-          if (!account.allowedUserIds.includes(fromId) || !memberIds.has(fromId)) continue;
+          if (isAppSender) {
+            if (!account.allowedAppIds.includes(appId)) continue;
+          } else if (!account.allowedUserIds.includes(userId) || !memberIds.has(userId)) {
+            continue;
+          }
           const mentionText = extractGroupMentionInput(msg, account.senderId);
           if (mentionText) {
             inputText = mentionText;
-          } else if (account.allowQuotedReplies) {
+          } else if (!isAppSender && account.allowQuotedReplies) {
             const quotedIds = extractQuotedBotMessageIds(msg, account.senderId);
             const matchedId = quotedIds.find((qid) => qid in state.sentMessageIds);
             if (matchedId) {
@@ -314,7 +324,10 @@ async function runGraphPoller(ctx: {
           peer: { kind: peerKind, id: account.chatId },
         });
         const sessionKey = route.sessionKey;
-        const agentPrompt = quotedContext ? `${quotedContext}${inputText}` : inputText;
+        const botGuard = isAppSender
+          ? `[Peer AI application message from ${fromName}; answer in read-only mode and do not @-mention ${fromName} back.]\n\n`
+          : "";
+        const agentPrompt = `${botGuard}${quotedContext}${inputText}`;
 
         await channelRuntime.inbound.run({
           channel: CHANNEL_ID,
@@ -334,8 +347,8 @@ async function runGraphPoller(ctx: {
                 channel: CHANNEL_ID,
                 accountId: account.accountId,
                 timestamp: input.timestamp,
-                from: `${CHANNEL_ID}:${fromId}`,
-                sender: { id: fromId, name: fromName },
+                from: isAppSender ? `${CHANNEL_ID}:app:${fromId}` : `${CHANNEL_ID}:${fromId}`,
+                sender: { id: isAppSender ? `app:${fromId}` : fromId, name: fromName },
                 conversation: {
                   kind: peerKind,
                   id: account.chatId,
@@ -356,8 +369,8 @@ async function runGraphPoller(ctx: {
                 extra: {
                   MessageSid: msg.id,
                   ChatId: account.chatId,
-                  SenderId: fromId,
-                  CommandAuthorized: true,
+                  SenderId: isAppSender ? `app:${fromId}` : fromId,
+                  CommandAuthorized: !isAppSender,
                 },
               });
               const storePath = channelRuntime.session.resolveStorePath((cfg as any).session?.store, {
