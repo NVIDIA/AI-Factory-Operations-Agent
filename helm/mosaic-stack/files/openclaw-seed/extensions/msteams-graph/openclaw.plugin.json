@@ -1,0 +1,114 @@
+{
+  "id": "msteams-graph",
+  "name": "Microsoft Teams (Graph)",
+  "description": "Native OpenClaw channel plugin for Microsoft Teams DM and group chats via outbound Microsoft Graph polling (no public inbound webhook or Azure Bot Framework registration required).",
+  "activation": {
+    "onStartup": true
+  },
+  "channels": [
+    "msteams-graph"
+  ],
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": true,
+    "properties": {}
+  },
+  "channelConfigs": {
+    "msteams-graph": {
+      "label": "Microsoft Teams (Graph)",
+      "description": "Outbound delegated Microsoft Graph polling channel for Teams DMs and allowlisted group chats.",
+      "schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "defaultAccount": {
+            "type": "string"
+          },
+          "senderId": {
+            "type": "string"
+          },
+          "senderUpn": {
+            "type": "string"
+          },
+          "pollSeconds": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 300
+          },
+          "publicUrlRewriteFrom": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "publicUrlRewriteTo": {
+            "type": "string"
+          },
+          "accounts": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": true,
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "chatId": {
+                  "type": "string"
+                },
+                "chatType": {
+                  "type": "string",
+                  "enum": [
+                    "oneOnOne",
+                    "group"
+                  ]
+                },
+                "recipientId": {
+                  "type": "string"
+                },
+                "allowedUserIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "requireMention": {
+                  "type": "boolean"
+                },
+                "allowQuotedReplies": {
+                  "type": "boolean"
+                },
+                "pollSeconds": {
+                  "type": "integer",
+                  "minimum": 5,
+                  "maximum": 300
+                },
+                "allowedAppIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "mentionAppReplies": {
+                  "type": "boolean"
+                },
+                "maxConsecutiveAppReplies": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 20
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

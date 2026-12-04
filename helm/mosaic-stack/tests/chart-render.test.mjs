@@ -1496,3 +1496,37 @@ test("installs either the pinned or overridden sandbox archive with checksum ver
     overridden,
   );
 });
+
+test("renders native OpenClaw msteams-graph channel alongside Slack without external bridge pods", () => {
+  const args = [
+    "--set", "openclaw.msteamsGraph.enabled=true",
+    "--set", "openclaw.msteamsGraph.existingSecret=mosaic-teams-graph",
+    "--set", "openclaw.msteamsGraph.defaultAccount=group",
+    "--set", "openclaw.msteamsGraph.senderId=11111111-1111-4111-8111-111111111111",
+    "--set", "openclaw.msteamsGraph.senderUpn=svc-mosaic@example.com",
+    "--set", "openclaw.msteamsGraph.accounts.group.chatId=19:examplegroupchatid@thread.v2",
+    "--set", "openclaw.msteamsGraph.accounts.group.chatType=group",
+    "--set", "openclaw.msteamsGraph.accounts.group.allowedUserIds[0]=22222222-2222-4222-8222-222222222222",
+    "--set", "openclaw.slack.enabled=true",
+    "--set", "openclaw.slack.existingSecret=mosaic-slack",
+    "--set", "openclaw.slack.allowedUserIds[0]=U12345",
+  ];
+  const seedYaml = render(...args, "--show-only", "templates/openclaw-seed-configmap.yaml");
+  const openclawYaml = render(...args, "--show-only", "templates/openclaw.yaml");
+  const seed = JSON.parse(configMapBlock(seedYaml, "openclaw.json"));
+
+  assert.equal(seed.channels["msteams-graph"].enabled, true);
+  assert.equal(seed.channels["msteams-graph"].defaultAccount, "group");
+  assert.equal(seed.channels.slack.enabled, true);
+  assert.ok(seed.plugins.allow.includes("msteams-graph"));
+  assert.equal(seed.plugins.entries["msteams-graph"].enabled, true);
+  assert.match(seedYaml, /msteams-graph\.index\.ts:/);
+  assert.match(openclawYaml, /name: MOSAIC_TEAMS_GRAPH_CREDENTIALS_JSON/);
+  assert.match(openclawYaml, /cp \/seed\/msteams-graph\.index\.ts/);
+
+  const invalid = spawnSync("helm", ["template", "aifoa", chart, "--set", "openclaw.msteamsGraph.enabled=true"], {
+    encoding: "utf8",
+  });
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr, /openclaw\.msteamsGraph\.existingSecret and credentialsKey are required/);
+});

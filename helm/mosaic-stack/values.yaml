@@ -294,6 +294,19 @@ openclaw:
   # Skill instructions included in every session, without a separate file read.
   bootstrapSkills: []
   gatewayProtocol: 4
+  msteamsGraph:
+    # Native OpenClaw channel plugin using outbound delegated Microsoft Graph polling
+    # (no public inbound webhook or Azure Bot Framework app registration required).
+    enabled: false
+    existingSecret: ""
+    credentialsKey: credentials.json
+    defaultAccount: ""
+    senderId: ""
+    senderUpn: ""
+    pollSeconds: 10
+    publicUrlRewriteFrom: []
+    publicUrlRewriteTo: ""
+    accounts: {}
   slack:
     enabled: false
     maxConcurrent: 8
