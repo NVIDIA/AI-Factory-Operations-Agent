@@ -6,32 +6,49 @@ import {
   clearRunAccess,
   configureIdentityApprovalBroker,
   configureMcpToolPolicies,
-  contextAllowsMutation,
-  contextSkipsApproval,
-  isReadonlyAutomationSession,
+  detectEnabledConnectors,
+  evaluateToolPolicy,
+  formatRuntimeCapabilitiesContext,
+  isScheduledCronSession,
   requestIdentityApproval,
+  runAccessIdentity,
   sessionAccessExtension,
   setRunAccess,
-  toolAccess,
-  toolRequiresEdit,
+  type ScopedPolicyConfig,
 } from "../automation-context.ts";
+import {
+  formatEvidenceWarning,
+  GatewayAuditEmitter,
+  inferSessionSource,
+  parseEvidenceGateConfig,
+  parseGatewayAuditConfig,
+  RunEvidenceTracker,
+  sanitizeParamsSummary,
+} from "../gateway-audit.ts";
 import { installSlackApprovalBroker } from "./slack-approval.ts";
 
 export default definePluginEntry({
   id: "automation-guard",
   name: "Automation Guard",
-  description: "Enforces read-only automation and per-conversation View, Edit, and Auto modes.",
+  description: "Enforces read-only automation, scoped capabilities, and per-conversation View, Edit, and Auto modes.",
   register(api) {
-    const editEnabled = Boolean(
-      api.pluginConfig
-      && typeof api.pluginConfig === "object"
-      && !Array.isArray(api.pluginConfig)
-      && (api.pluginConfig as { editEnabled?: unknown }).editEnabled === true,
-    );
     const pluginConfig = api.pluginConfig && typeof api.pluginConfig === "object" && !Array.isArray(api.pluginConfig)
       ? api.pluginConfig as Record<string, unknown>
       : {};
+    const editEnabled = pluginConfig.editEnabled === true;
     const slackEnabled = pluginConfig.slackEnabled === true;
+    const artifactEnabled = pluginConfig.artifactEnabled === true;
+    const scheduleEnabled = pluginConfig.scheduleEnabled === true;
+    const scheduleAllowWebUi = pluginConfig.scheduleAllowWebUi !== false;
+    const scheduleAllowedUserIds = Array.isArray(pluginConfig.scheduleAllowedUserIds)
+      ? pluginConfig.scheduleAllowedUserIds.filter((id): id is string => typeof id === "string" && id.length > 0)
+      : [];
+    const configuredConnectors = Array.isArray(pluginConfig.enabledConnectors)
+      ? pluginConfig.enabledConnectors.filter((name): name is string => typeof name === "string" && name.trim().length > 0)
+      : [];
+    const enabledConnectors = configuredConnectors.length > 0
+      ? configuredConnectors
+      : detectEnabledConnectors(api.config);
     const hitl = pluginConfig.hitl !== false;
     const approvalTimeoutMs = typeof pluginConfig.approvalTimeoutMs === "number"
       ? pluginConfig.approvalTimeoutMs
@@ -40,10 +57,30 @@ export default definePluginEntry({
     const slackEditUserIds = Array.isArray(pluginConfig.slackEditUserIds)
       ? pluginConfig.slackEditUserIds.filter((id): id is string => typeof id === "string" && id.length > 0)
       : [];
+
+    const policy: ScopedPolicyConfig = {
+      editEnabled,
+      artifactEnabled,
+      scheduleEnabled,
+      scheduleAllowedUserIds,
+      scheduleAllowWebUi,
+      enabledConnectors,
+    };
+    const auditEmitter = new GatewayAuditEmitter(parseGatewayAuditConfig(pluginConfig.audit));
+    const evidenceGate = parseEvidenceGateConfig(pluginConfig.evidenceGate);
+    const evidenceTracker = new RunEvidenceTracker();
+
     if (slackEnabled) {
       configureIdentityApprovalBroker(installSlackApprovalBroker(api, slackEditUserIds));
-      api.on("before_prompt_build", (_event, context) => {
-        if (context.channel !== "slack" && context.messageProvider !== "slack") return;
+    }
+
+    // Unified per-run access identity and capability declaration across all channels.
+    api.on("before_prompt_build", (_event, context) => {
+      if (auditEmitter.enabled || evidenceGate.mode !== "off") {
+        evidenceTracker.startRun(context);
+      }
+      const provider = String(context.channel || context.messageProvider || "");
+      if (slackEnabled && provider === "slack") {
         const mode = editEnabled && context.senderId && slackEditUserIds.includes(context.senderId)
           ? "edit"
           : "view";
@@ -53,31 +90,141 @@ export default definePluginEntry({
           ...(context.senderId ? { senderId: context.senderId } : {}),
         });
         return {
-          prependContext: `[Runtime Context]\nai_factory_operations_agent_access_mode=${mode}\nThis access mode is authoritative for the current Slack user.`,
+          prependContext: formatRuntimeCapabilitiesContext(
+            policy,
+            context,
+            "This access mode and capability list are authoritative for the current Slack user.",
+          ),
         };
+      }
+      if (provider && provider !== "webchat") {
+        setRunAccess(context.runId, {
+          mode: "view",
+          provider,
+          ...(context.senderId ? { senderId: String(context.senderId) } : {}),
+        });
+      }
+      return {
+        prependContext: formatRuntimeCapabilitiesContext(
+          policy,
+          context,
+          "This access mode and capability list are authoritative for the current session.",
+        ),
+      };
+    });
+
+    api.on("after_tool_call", (event, context) => {
+      const ctx = {
+        ...context,
+        runId: context?.runId || (typeof event?.runId === "string" ? event.runId : undefined),
+      };
+      const recorded = (auditEmitter.enabled || evidenceGate.mode !== "off")
+        ? evidenceTracker.recordToolCall(ctx, event || {})
+        : undefined;
+      if (auditEmitter.enabled && recorded) {
+        const senderId = runAccessIdentity(ctx)?.senderId;
+        auditEmitter.emit({
+          event: "tool_call",
+          source: inferSessionSource(ctx),
+          sessionKey: ctx.sessionKey,
+          runId: ctx.runId,
+          ...(senderId ? { senderId } : {}),
+          toolName: recorded.toolName,
+          ...(typeof event?.toolCallId === "string" ? { toolCallId: event.toolCallId } : {}),
+          access: recorded.access,
+          success: recorded.success,
+          ...(recorded.durationMs !== undefined ? { durationMs: recorded.durationMs } : {}),
+          ...(recorded.error ? { error: recorded.error } : {}),
+          paramsSummary: sanitizeParamsSummary(event?.params),
+        });
+      }
+    });
+
+    api.on("message_sending", (event, context) => {
+      if (evidenceGate.mode === "off" || !isScheduledCronSession(context?.sessionKey)) return;
+      const verdict = evidenceTracker.evaluate(context, evidenceGate);
+      if (verdict.status !== "failed") return;
+      const detail = verdict.missing.join("; ");
+      if (evidenceGate.mode === "block") {
+        auditEmitter.emit({
+          event: "evidence_gate_blocked",
+          source: inferSessionSource(context),
+          sessionKey: context.sessionKey,
+          runId: context.runId,
+          success: false,
+          reason: detail,
+          details: verdict,
+        });
+        return {
+          cancel: true,
+          cancelReason: `Scheduled run blocked by evidence gate: ${detail}`,
+        };
+      }
+      auditEmitter.emit({
+        event: "evidence_gate_warn",
+        source: inferSessionSource(context),
+        sessionKey: context.sessionKey,
+        runId: context.runId,
+        success: false,
+        reason: detail,
+        details: verdict,
       });
-      api.on("agent_end", (_event, context) => clearRunAccess(context.runId));
-    }
+      return {
+        content: `${formatEvidenceWarning(verdict)}${String(event?.content ?? "")}`,
+      };
+    });
+
+    api.on("agent_end", (event, context) => {
+      const calls = evidenceTracker.getToolCalls(context);
+      const verdict = evidenceTracker.finishRun(context, evidenceGate);
+      if (auditEmitter.enabled) {
+        const senderId = runAccessIdentity(context)?.senderId;
+        auditEmitter.emit({
+          event: "run_complete",
+          source: inferSessionSource(context),
+          sessionKey: context.sessionKey,
+          runId: context.runId,
+          ...(senderId ? { senderId } : {}),
+          success: event?.success !== false,
+          ...(typeof event?.durationMs === "number" ? { durationMs: event.durationMs } : {}),
+          ...(typeof event?.error === "string" && event.error ? { error: event.error.slice(0, 300) } : {}),
+          details: {
+            toolCount: calls.length,
+            toolsUsed: Array.from(new Set(calls.map(c => c.toolName))),
+            evidenceVerification: verdict,
+          },
+        });
+      }
+      clearRunAccess(context.runId);
+    });
+
     api.session.state.registerSessionExtension(sessionAccessExtension);
     api.registerTrustedToolPolicy({
       id: "session-access",
-      description: "Blocks mutating tools in automated and view-mode sessions.",
+      description: "Enforces scoped read, artifact, schedule, and Edit/HITL tool policies.",
       async evaluate(event, context) {
-        let mutating = false;
-        let access = "unknown";
-        try {
-          access = toolAccess(event.toolName, event.params);
-          mutating = toolRequiresEdit(event.toolName, event.params);
-        } catch {
-          mutating = true;
+        const result = evaluateToolPolicy(policy, event.toolName, event.params, context, { hitl });
+        if (result.decision === "allow") return;
+        const senderId = runAccessIdentity(context)?.senderId;
+        if (result.decision === "block") {
+          auditEmitter.emit({
+            event: "tool_policy_denied",
+            source: inferSessionSource(context),
+            sessionKey: context.sessionKey,
+            runId: context.runId,
+            ...(senderId ? { senderId } : {}),
+            toolName: typeof event.toolName === "string" ? event.toolName : undefined,
+            toolCallId: event.toolCallId,
+            access: result.access,
+            success: false,
+            reason: result.reason,
+            paramsSummary: sanitizeParamsSummary(event.params),
+          });
+          return {
+            block: true,
+            blockReason: result.reason,
+          };
         }
-        if (!mutating) return;
-        const automated = isReadonlyAutomationSession(context.sessionKey);
-        if (automated || !contextAllowsMutation(editEnabled, context)) return {
-          block: true,
-          blockReason: "This tool call is not permitted by the session access policy. Other tool calls and integrations may still be available; this denial applies only to the attempted call.",
-        };
-        if (access !== "unknown" || !hitl || contextSkipsApproval(context)) return;
         const approval = {
           toolCallId: event.toolCallId,
           toolName: event.toolName,
@@ -88,10 +235,37 @@ export default definePluginEntry({
         };
         const identityDecision = await requestIdentityApproval(context, approval);
         if (identityDecision === "allow") return;
-        if (identityDecision) return {
-          block: true,
-          blockReason: identityDecision === "timeout" ? "Approval timed out." : "Action denied by user.",
-        };
+        if (identityDecision) {
+          auditEmitter.emit({
+            event: "tool_policy_denied",
+            source: inferSessionSource(context),
+            sessionKey: context.sessionKey,
+            runId: context.runId,
+            ...(senderId ? { senderId } : {}),
+            toolName: typeof event.toolName === "string" ? event.toolName : undefined,
+            toolCallId: event.toolCallId,
+            access: result.access,
+            success: false,
+            reason: identityDecision === "timeout" ? "Approval timed out." : "Action denied by user.",
+            paramsSummary: sanitizeParamsSummary(event.params),
+          });
+          return {
+            block: true,
+            blockReason: identityDecision === "timeout" ? "Approval timed out." : "Action denied by user.",
+          };
+        }
+        auditEmitter.emit({
+          event: "tool_policy_approval",
+          source: inferSessionSource(context),
+          sessionKey: context.sessionKey,
+          runId: context.runId,
+          ...(senderId ? { senderId } : {}),
+          toolName: typeof event.toolName === "string" ? event.toolName : undefined,
+          toolCallId: event.toolCallId,
+          access: result.access,
+          reason: approval.description,
+          paramsSummary: sanitizeParamsSummary(event.params),
+        });
         return {
           requireApproval: {
             ...approval,

@@ -1,0 +1,26 @@
+{
+  "id": "mosaic-artifacts",
+  "name": "MOSAIC Generic Artifact Outlet",
+  "description": "Domain-agnostic downloadable file artifact store (.md, .html, .csv, .json, .txt, .yaml, .svg, .png, .pdf) backed by OpenClaw PVC and served via Gateway HTTP routes.",
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "tools": [
+      "artifact_write",
+      "artifact_list"
+    ]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "publicBaseUrl": { "type": "string" },
+      "rewriteFrom": {
+        "type": "array",
+        "items": { "type": "string" }
+      },
+      "rewriteTo": { "type": "string" }
+    }
+  }
+}

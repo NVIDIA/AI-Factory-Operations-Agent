@@ -10,8 +10,15 @@ import {
   configureMcpToolPolicies,
   contextAllowsEdit,
   contextAllowsMutation,
+  contextAllowsSchedule,
   contextSkipsApproval,
+  detectEnabledConnectors,
+  evaluateToolPolicy,
+  formatRuntimeCapabilitiesContext,
+  isInfraMutatingTool,
   isReadonlyAutomationSession,
+  isScheduledCronSession,
+  isWorkspaceWriteTool,
   requestIdentityApproval,
   readonlyAutomationSource,
   runAccessIdentity,
@@ -164,4 +171,120 @@ test("View permits dashboard authoring while infrastructure changes still requir
   for (const name of ["run_kubectl_admin", "bcm_execute_cmsh_admin", "apply_patch"]) {
     assert.equal(toolRequiresEdit(name), true, name);
   }
+});
+
+test("classifies artifact and schedule tools in dedicated scopes without loosening infrastructure Edit", () => {
+  assert.equal(toolAccess("artifact_write"), "artifact");
+  assert.equal(toolAccess("artifact_list"), "artifact");
+  assert.equal(toolAccess("cron"), "schedule");
+  assert.equal(toolRequiresEdit("artifact_write"), false);
+  assert.equal(toolRequiresEdit("cron"), false);
+  assert.equal(toolAccess("run_kubectl_admin"), "edit");
+  assert.equal(toolRequiresEdit("run_kubectl_admin"), true);
+  assert.equal(toolRequiresEdit("write"), true);
+
+  // Explicitly separates infrastructure mutations from sandbox workspace file writes
+  assert.equal(isInfraMutatingTool("run_kubectl_admin"), true);
+  assert.equal(isInfraMutatingTool("run_remote_ssh", { argv: ["reboot"] }), true);
+  assert.equal(isInfraMutatingTool("run_remote_ssh", { argv: ["ipmitool", "mc", "info"] }), false);
+  assert.equal(isInfraMutatingTool("write"), false);
+  assert.equal(isWorkspaceWriteTool("write"), true);
+  assert.equal(isWorkspaceWriteTool("edit"), true);
+  assert.equal(isWorkspaceWriteTool("apply_patch"), true);
+  assert.equal(isWorkspaceWriteTool("run_kubectl_admin"), false);
+
+  assert.equal(isScheduledCronSession("agent:default:cron:job-1:run:abc"), true);
+  assert.equal(isScheduledCronSession("agent:default:interactive"), false);
+
+  // Authorized IM operator
+  const opRun = { runId: "run-sched-op", sessionKey: "agent:default:msteams-graph:group" };
+  setRunAccess(opRun.runId, { mode: "view", provider: "msteams-graph", senderId: "User-Guid-1" });
+  assert.equal(contextAllowsSchedule(false, ["user-guid-1"], opRun), false);
+  assert.equal(contextAllowsSchedule(true, ["user-guid-1"], opRun), true);
+  assert.equal(contextAllowsSchedule(true, ["other-guid"], opRun), false);
+  assert.equal(contextAllowsSchedule(true, [], opRun), true);
+  assert.equal(
+    contextAllowsSchedule(true, ["user-guid-1"], {
+      runId: opRun.runId,
+      sessionKey: "agent:default:cron:job-1:run:nested",
+    }),
+    false,
+  );
+  clearRunAccess(opRun.runId);
+
+  // Fail closed when an IM channel run lacks a verified senderId and allowlist is set
+  const missingSenderIm = { runId: "run-im-no-sender", sessionKey: "agent:default:msteams-graph:group" };
+  setRunAccess(missingSenderIm.runId, { mode: "view", provider: "msteams-graph" });
+  assert.equal(contextAllowsSchedule(true, ["user-guid-1"], missingSenderIm), false);
+  clearRunAccess(missingSenderIm.runId);
+  assert.equal(contextAllowsSchedule(true, ["user-guid-1"], { sessionKey: "agent:default:slack:group:C123" }), false);
+
+  // Interactive Web UI sessions respect explicit allowWebUi toggle
+  const webCtx = { sessionKey: "agent:default:interactive" };
+  assert.equal(contextAllowsSchedule(true, ["user-guid-1"], webCtx, { allowWebUi: true }), true);
+  assert.equal(contextAllowsSchedule(true, ["user-guid-1"], webCtx, { allowWebUi: false }), false);
+
+  // Single-source-of-truth evaluateToolPolicy & unified runtime capabilities header
+  const policy = {
+    editEnabled: false,
+    artifactEnabled: true,
+    scheduleEnabled: true,
+    scheduleAllowedUserIds: ["user-guid-1"],
+    scheduleAllowWebUi: true,
+  };
+  assert.deepEqual(evaluateToolPolicy(policy, "artifact_write", {}, webCtx), { decision: "allow", access: "artifact" });
+  const writeDenied = evaluateToolPolicy(policy, "write", {}, webCtx);
+  assert.equal(writeDenied.decision, "block");
+  assert.match(writeDenied.reason, /artifact_write/);
+  const capsHeader = formatRuntimeCapabilitiesContext(policy, webCtx);
+  assert.match(capsHeader, /ai_factory_operations_agent_access_mode=view/);
+  assert.match(capsHeader, /ai_factory_operations_agent_capabilities=read,artifact,schedule/);
+  assert.doesNotMatch(capsHeader, /ai_factory_operations_agent_connectors=/);
+  assert.match(capsHeader, /'read' permits ALL registered read-only inspection and connector tools/);
+  assert.match(capsHeader, /not only file reads/);
+
+  const capsWithConnectors = formatRuntimeCapabilitiesContext(
+    {
+      ...policy,
+      enabledConnectors: ["kubernetes", "observability", "Kubernetes", "iraop", "hardware-agent"],
+    },
+    webCtx,
+    "Authoritative.",
+  );
+  assert.match(capsWithConnectors, /ai_factory_operations_agent_connectors=kubernetes,observability,iraop,hardware-agent/);
+  assert.match(capsWithConnectors, /including the enabled connectors listed above plus file read/);
+  assert.match(capsWithConnectors, /A policy denial on one tool \(e\.g\., exec\) does not disable other read-only connectors/);
+  assert.match(capsWithConnectors, /Authoritative\./);
+});
+
+test("detectEnabledConnectors derives active connectors from runtime OpenClaw config", () => {
+  const connectors = detectEnabledConnectors({
+    plugins: {
+      entries: {
+        "automation-guard": { enabled: true },
+        llm: { enabled: true },
+        openshell: { enabled: true },
+        "mosaic-artifacts": { enabled: true },
+        slack: { enabled: true },
+        kubernetes: { enabled: true },
+        observability: { enabled: true, config: { lokiUrl: "http://loki:3100" } },
+        grafana: { enabled: true },
+        iraop: { enabled: true },
+        bcm: { enabled: false },
+        duckduckgo: { enabled: true },
+      },
+    },
+    mcpServers: {
+      "runai-ops": { url: "http://mcp-runai-ops:8080/mcp" },
+    },
+  });
+  assert.deepEqual(connectors, [
+    "kubernetes",
+    "observability",
+    "loki",
+    "grafana",
+    "iraop",
+    "web-search",
+    "runai-ops",
+  ]);
 });

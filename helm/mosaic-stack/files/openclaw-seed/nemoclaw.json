@@ -81,7 +81,8 @@
         "hardware-agent",
         "iraop",
         "observability",
-        "slurm"
+        "slurm"{{- if .Values.modules.artifacts.enabled }},
+        "mosaic-artifacts"{{- end }}
       ],
       "thinkingDefault": {{ $thinkingDefault | quote }},
       "reasoningDefault": "off",
@@ -130,7 +131,8 @@
   "tools": {
     "alsoAllow": [
       "group:plugins"{{- if .Values.modules.webSearch.enabled }},
-      "group:web"{{- end }}
+      "group:web"{{- end }}{{- if .Values.modules.scheduling.enabled }},
+      "cron"{{- end }}
     ],
     {{- if .Values.modules.webSearch.enabled }}
     "web": {
@@ -144,8 +146,13 @@
       "tools": {
         "alsoAllow": [
           "group:plugins"{{- if .Values.modules.webSearch.enabled }},
-          "group:web"{{- end }}
-        ]
+          "group:web"{{- end }}{{- if .Values.modules.scheduling.enabled }},
+          "cron"{{- end }}
+        ]{{- if .Values.modules.scheduling.enabled }},
+        "deny": [
+          "gateway",
+          "nodes"
+        ]{{- end }}
       }
     }
   },
@@ -229,7 +236,7 @@
     }
   },
   "cron": {
-    "enabled": false
+    "enabled": {{ .Values.modules.scheduling.enabled }}
   },
   "plugins": {
     "allow": [
@@ -243,7 +250,8 @@
       "observability",
       "remote-ssh",
       "slurm",
-      "llm"{{- if .Values.openclaw.slack.enabled }},
+      "llm"{{- if .Values.modules.artifacts.enabled }},
+      "mosaic-artifacts"{{- end }}{{- if .Values.openclaw.slack.enabled }},
       "slack"{{- end }}{{- if .Values.modules.webSearch.enabled }},
       {{ .Values.modules.webSearch.provider | quote }}{{- end }}
     ],
@@ -255,6 +263,24 @@
         },
         "config": {
           "editEnabled": {{ .Values.modules.edit.enabled }},
+          "artifactEnabled": {{ .Values.modules.artifacts.enabled }},
+          "scheduleEnabled": {{ .Values.modules.scheduling.enabled }},
+          "scheduleAllowWebUi": {{ .Values.modules.scheduling.allowWebUi }},
+          "scheduleAllowedUserIds": {{ .Values.modules.scheduling.allowedUserIds | toJson }},
+          "audit": {
+            "enabled": {{ .Values.openclaw.audit.enabled }},
+            "logPath": {{ .Values.openclaw.audit.logPath | quote }},
+            "emitStdout": {{ .Values.openclaw.audit.emitStdout }},
+            "forwardUrl": {{ .Values.openclaw.audit.forwardUrl | quote }},
+            "forwardTimeoutMs": {{ .Values.openclaw.audit.forwardTimeoutMs }},
+            "maxBytes": {{ .Values.openclaw.audit.maxBytes }}
+          },
+          "evidenceGate": {
+            "mode": {{ .Values.modules.scheduling.evidenceGate.mode | quote }},
+            "requireReadTool": {{ .Values.modules.scheduling.evidenceGate.requireReadTool }},
+            "requireArtifact": {{ .Values.modules.scheduling.evidenceGate.requireArtifact }},
+            "requiredTools": {{ .Values.modules.scheduling.evidenceGate.requiredTools | toJson }}
+          },
           "hitl": {{ .Values.modules.edit.hitl }},
           "approvalTimeoutMs": {{ .Values.modules.edit.approvalTimeoutMs }},
           "mcpToolPolicies": {
@@ -279,7 +305,15 @@
       },
       "llm": {
         "enabled": true
-      }{{- if .Values.openclaw.slack.enabled }},
+      }{{- if .Values.modules.artifacts.enabled }},
+      "mosaic-artifacts": {
+        "enabled": true,
+        "config": {
+          "publicBaseUrl": {{ .Values.modules.artifacts.publicBaseUrl | quote }},
+          "rewriteFrom": {{ .Values.modules.artifacts.rewriteFrom | toJson }},
+          "rewriteTo": {{ .Values.modules.artifacts.rewriteTo | quote }}
+        }
+      }{{- end }}{{- if .Values.openclaw.slack.enabled }},
       "slack": {
         "enabled": true
       }{{- end }}{{- if .Values.modules.webSearch.enabled }},

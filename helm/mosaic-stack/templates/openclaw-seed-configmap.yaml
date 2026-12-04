@@ -50,6 +50,8 @@ data:
   {{- end }}
   automation-context.ts: |-
 {{ .Files.Get "files/openclaw-seed/extensions/automation-context.ts" | indent 4 }}
+  gateway-audit.ts: |-
+{{ .Files.Get "files/openclaw-seed/extensions/gateway-audit.ts" | indent 4 }}
   diagnostic-policy.ts: |-
 {{ .Files.Get "files/openclaw-seed/extensions/diagnostic-policy.ts" | indent 4 }}
   automation-guard.index.ts: |-
@@ -159,5 +161,15 @@ data:
 {{ .Files.Get "files/openclaw-seed/extensions/grafana/openclaw.plugin.json" | indent 4 }}
   grafana.package.json: |-
 {{ .Files.Get "files/openclaw-seed/extensions/grafana/package.json" | indent 4 }}
+  {{- end }}
+  {{- if .Values.modules.artifacts.enabled }}
+  mosaic-artifacts.SKILL.md: |-
+{{ .Files.Get "files/openclaw-seed/skills/mosaic-artifacts/SKILL.md" | indent 4 }}
+  mosaic-artifacts.index.ts: |-
+{{ .Files.Get "files/openclaw-seed/extensions/mosaic-artifacts/index.ts" | indent 4 }}
+  mosaic-artifacts.openclaw.plugin.json: |-
+{{ .Files.Get "files/openclaw-seed/extensions/mosaic-artifacts/openclaw.plugin.json" | indent 4 }}
+  mosaic-artifacts.package.json: |-
+{{ .Files.Get "files/openclaw-seed/extensions/mosaic-artifacts/package.json" | indent 4 }}
   {{- end }}
 {{- end }}

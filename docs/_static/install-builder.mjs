@@ -10,6 +10,7 @@ export const modules = {
   kubernetes: 'Kubernetes', prometheus: 'Prometheus metrics', alertmanager: 'Alertmanager alerts', loki: 'Loki logs', grafana: 'Grafana',
   bcm: 'Base Command Manager', slurm: 'Slurm', diagnostics: 'Hardware diagnostics',
   research: 'Research', terminal: 'Browser terminal', edit: 'Guarded Kubernetes edits', clusters: 'Cluster monitoring',
+  artifacts: 'Downloadable artifacts', scheduling: 'Scheduled tasks (cron)',
   webSearch: 'Web search (DuckDuckGo)',
 };
 const observabilityServices = ['prometheus', 'alertmanager', 'loki'];

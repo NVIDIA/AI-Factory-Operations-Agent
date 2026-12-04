@@ -4,14 +4,32 @@
 import { isAllowedDiagnosticArgv } from "./diagnostic-policy.ts";
 
 const AUTOMATION_SESSION = /(?:^|:)mosaic-automation-(cluster-monitor|alert)-[a-z0-9][a-z0-9_-]*(?::|$)/i;
+const IM_CHANNEL_SESSION = /(?:^|:)(?:slack|feishu|msteams|msteams-graph)(?::|$)/i;
 
-const ALWAYS_MUTATING_TOOLS = new Set([
-  "apply_patch",
+// Scoped non-infrastructure capabilities decoupled from infrastructure Edit mode.
+const ARTIFACT_TOOLS = new Set([
+  "artifact_list",
+  "artifact_write",
+]);
+
+const SCHEDULE_TOOLS = new Set([
+  "cron",
+]);
+
+// Production cluster / host infrastructure mutations (strictly Edit + HITL).
+const INFRA_MUTATING_TOOLS = new Set([
   "bcm_add_note",
   "bcm_execute_cmsh_admin",
   "bcm_remove_note",
-  "edit",
   "run_kubectl_admin",
+]);
+
+// Direct sandbox workspace file mutations (distinct from infrastructure mutations
+// and governed separately from the sandboxed mosaic-artifacts outlet; currently
+// still require Edit mode for backwards compatibility).
+const WORKSPACE_WRITE_TOOLS = new Set([
+  "apply_patch",
+  "edit",
   "write",
 ]);
 
@@ -89,7 +107,7 @@ const READ_ONLY_TOOLS = new Set([
   "web_search",
 ]);
 
-export type ToolAccess = "read" | "edit" | "unknown";
+export type ToolAccess = "read" | "artifact" | "schedule" | "edit" | "unknown";
 
 export type AccessMode = "view" | "edit" | "auto";
 
@@ -104,6 +122,20 @@ export type ToolContext = {
   sessionKey?: string;
   getSessionExtension?: (namespace: string) => unknown;
 };
+
+export type ScopedPolicyConfig = {
+  editEnabled: boolean;
+  artifactEnabled: boolean;
+  scheduleEnabled: boolean;
+  scheduleAllowedUserIds: Iterable<string>;
+  scheduleAllowWebUi?: boolean;
+  enabledConnectors?: Iterable<string>;
+};
+
+export type PolicyDecision =
+  | { decision: "allow"; access: ToolAccess }
+  | { decision: "block"; access: ToolAccess; reason: string }
+  | { decision: "approval_required"; access: "unknown" };
 
 export type ApprovalRequest = {
   toolCallId?: string;
@@ -151,6 +183,10 @@ export function isReadonlyAutomationSession(sessionKey: unknown) {
   return readonlyAutomationSource(sessionKey) !== undefined;
 }
 
+export function isScheduledCronSession(sessionKey: unknown) {
+  return typeof sessionKey === "string" && sessionKey.includes(":cron:");
+}
+
 export function sessionAccessMode(state: unknown) {
   if (!state || typeof state !== "object" || Array.isArray(state)) return "view";
   const mode = (state as { mode?: unknown }).mode;
@@ -194,15 +230,15 @@ export const sessionAccessExtension = {
 };
 
 export function sessionAllowsEdit(sessionKey: unknown, state: unknown) {
-  return !isReadonlyAutomationSession(sessionKey) && sessionAccessMode(state) !== "view";
+  return !isReadonlyAutomationSession(sessionKey) && !isScheduledCronSession(sessionKey) && sessionAccessMode(state) !== "view";
 }
 
 export function sessionSkipsApproval(sessionKey: unknown, state: unknown) {
-  return !isReadonlyAutomationSession(sessionKey) && sessionAccessMode(state) === "auto";
+  return !isReadonlyAutomationSession(sessionKey) && !isScheduledCronSession(sessionKey) && sessionAccessMode(state) === "auto";
 }
 
 export function contextAllowsEdit(context: ToolContext) {
-  return !isReadonlyAutomationSession(context.sessionKey) && runAccessMode(context) !== "view";
+  return !isReadonlyAutomationSession(context.sessionKey) && !isScheduledCronSession(context.sessionKey) && runAccessMode(context) !== "view";
 }
 
 export function contextAllowsMutation(editEnabled: boolean, context: ToolContext) {
@@ -210,7 +246,46 @@ export function contextAllowsMutation(editEnabled: boolean, context: ToolContext
 }
 
 export function contextSkipsApproval(context: ToolContext) {
-  return !isReadonlyAutomationSession(context.sessionKey) && runAccessMode(context) === "auto";
+  return !isReadonlyAutomationSession(context.sessionKey) && !isScheduledCronSession(context.sessionKey) && runAccessMode(context) === "auto";
+}
+
+function isMessagingChannelContext(context: ToolContext) {
+  const provider = runAccessIdentity(context)?.provider?.trim().toLowerCase();
+  if (provider && provider !== "webchat") return true;
+  return typeof context.sessionKey === "string" && IM_CHANNEL_SESSION.test(context.sessionKey);
+}
+
+export function contextAllowsSchedule(
+  scheduleEnabled: boolean,
+  allowedUserIds: Iterable<string>,
+  context: ToolContext,
+  options?: { allowWebUi?: boolean },
+) {
+  if (!scheduleEnabled || isScheduledCronSession(context.sessionKey)) return false;
+  const allowSet = new Set(Array.from(allowedUserIds, id => id.trim().toLowerCase()).filter(Boolean));
+  if (allowSet.size === 0) return true;
+  const sender = runAccessIdentity(context)?.senderId?.trim().toLowerCase();
+  if (sender) return allowSet.has(sender);
+  // Fail closed when an IM channel run has no verified sender identity.
+  if (isMessagingChannelContext(context)) return false;
+  return options?.allowWebUi !== false;
+}
+
+export function isInfraMutatingTool(toolName: unknown, params?: unknown) {
+  if (typeof toolName !== "string") return false;
+  const normalized = toolName.trim().toLowerCase();
+  if (normalized === "run_remote_ssh") {
+    const argv = params && typeof params === "object" && !Array.isArray(params)
+      ? (params as { argv?: unknown }).argv
+      : undefined;
+    return !isAllowedDiagnosticArgv(argv);
+  }
+  return INFRA_MUTATING_TOOLS.has(normalized);
+}
+
+export function isWorkspaceWriteTool(toolName: unknown) {
+  if (typeof toolName !== "string") return false;
+  return WORKSPACE_WRITE_TOOLS.has(toolName.trim().toLowerCase());
 }
 
 export function toolAccess(toolName: unknown, params?: unknown): ToolAccess {
@@ -222,7 +297,9 @@ export function toolAccess(toolName: unknown, params?: unknown): ToolAccess {
       : undefined;
     return isAllowedDiagnosticArgv(argv) ? "read" : "edit";
   }
-  if (ALWAYS_MUTATING_TOOLS.has(normalized)) return "edit";
+  if (ARTIFACT_TOOLS.has(normalized)) return "artifact";
+  if (SCHEDULE_TOOLS.has(normalized)) return "schedule";
+  if (INFRA_MUTATING_TOOLS.has(normalized) || WORKSPACE_WRITE_TOOLS.has(normalized)) return "edit";
   if (READ_ONLY_TOOLS.has(normalized)) return "read";
   for (const [prefix, policy] of mcpToolPolicies) {
     if (!normalized.startsWith(prefix)) continue;
@@ -232,6 +309,137 @@ export function toolAccess(toolName: unknown, params?: unknown): ToolAccess {
   return "unknown";
 }
 
+// Truthful Edit predicate: true only for tools requiring Edit mode (infrastructure/workspace
+// mutations or unclassified tools). Scoped artifact/schedule tools use evaluateToolPolicy().
 export function toolRequiresEdit(toolName: unknown, params?: unknown) {
-  return toolAccess(toolName, params) !== "read";
+  const access = toolAccess(toolName, params);
+  return access === "edit" || access === "unknown";
+}
+
+export function evaluateToolPolicy(
+  policy: ScopedPolicyConfig,
+  toolName: unknown,
+  params: unknown,
+  context: ToolContext,
+  options?: { hitl?: boolean },
+): PolicyDecision {
+  let access: ToolAccess = "unknown";
+  try {
+    access = toolAccess(toolName, params);
+  } catch {
+    access = "unknown";
+  }
+  if (access === "read") return { decision: "allow", access };
+  if (access === "artifact") {
+    return policy.artifactEnabled
+      ? { decision: "allow", access }
+      : { decision: "block", access, reason: "Artifact publishing is disabled by deployment policy." };
+  }
+  if (access === "schedule") {
+    if (contextAllowsSchedule(policy.scheduleEnabled, policy.scheduleAllowedUserIds, context, {
+      allowWebUi: policy.scheduleAllowWebUi,
+    })) {
+      return { decision: "allow", access };
+    }
+    return {
+      decision: "block",
+      access,
+      reason: isScheduledCronSession(context.sessionKey)
+        ? "Scheduled runs cannot recursively modify cron schedules."
+        : "Scheduling is disabled or restricted to authorized operators.",
+    };
+  }
+  if (!contextAllowsMutation(policy.editEnabled, context)) {
+    return {
+      decision: "block",
+      access,
+      reason: isWorkspaceWriteTool(toolName) && policy.artifactEnabled
+        ? "Direct workspace file writes require Edit mode; use artifact_write to publish downloadable files in View mode."
+        : "This tool call is not permitted by the session access policy. Other tool calls and integrations may still be available; this denial applies only to the attempted call.",
+    };
+  }
+  if (access === "unknown" && options?.hitl !== false && !contextSkipsApproval(context)) {
+    return { decision: "approval_required", access };
+  }
+  return { decision: "allow", access };
+}
+
+const NON_CONNECTOR_PLUGINS = new Set([
+  "alert-automation",
+  "automation-guard",
+  "feishu",
+  "llm",
+  "mosaic-artifacts",
+  "msteams-graph",
+  "openshell",
+  "report-publisher",
+  "slack",
+]);
+
+export function detectEnabledConnectors(config: unknown): string[] {
+  if (!config || typeof config !== "object" || Array.isArray(config)) return [];
+  const cfg = config as {
+    plugins?: { entries?: Record<string, { enabled?: unknown; config?: Record<string, unknown> }> };
+    mcpServers?: Record<string, unknown>;
+  };
+  const out: string[] = [];
+  const entries = cfg.plugins?.entries;
+  if (entries && typeof entries === "object" && !Array.isArray(entries)) {
+    for (const [name, entry] of Object.entries(entries)) {
+      if (!entry || typeof entry !== "object" || entry.enabled !== true) continue;
+      const lower = name.trim().toLowerCase();
+      if (!lower || NON_CONNECTOR_PLUGINS.has(lower)) continue;
+      out.push(lower === "duckduckgo" || lower === "brave" ? "web-search" : lower);
+      if (lower === "observability" && typeof entry.config?.lokiUrl === "string" && entry.config.lokiUrl.trim()) {
+        out.push("loki");
+      }
+    }
+  }
+  const mcpServers = cfg.mcpServers;
+  if (mcpServers && typeof mcpServers === "object" && !Array.isArray(mcpServers)) {
+    for (const name of Object.keys(mcpServers).sort()) {
+      const lower = name.trim().toLowerCase();
+      if (lower) out.push(lower);
+    }
+  }
+  return Array.from(new Set(out));
+}
+
+export function formatRuntimeCapabilitiesContext(
+  policy: ScopedPolicyConfig,
+  context: ToolContext,
+  note?: string,
+) {
+  const automated = isReadonlyAutomationSession(context.sessionKey) || isScheduledCronSession(context.sessionKey);
+  const mode: AccessMode = automated || !policy.editEnabled ? "view" : runAccessMode(context);
+  const capabilities = ["read"];
+  if (policy.artifactEnabled) capabilities.push("artifact");
+  if (contextAllowsSchedule(policy.scheduleEnabled, policy.scheduleAllowedUserIds, context, {
+    allowWebUi: policy.scheduleAllowWebUi,
+  })) {
+    capabilities.push("schedule");
+  }
+  if (!automated && contextAllowsMutation(policy.editEnabled, context)) {
+    capabilities.push("infra_edit", "workspace_write");
+  }
+  const connectors = Array.from(
+    new Set(
+      Array.from(policy.enabledConnectors ?? [], item => String(item).trim().toLowerCase()).filter(Boolean),
+    ),
+  );
+  const connectorPhrase = connectors.length
+    ? " (including the enabled connectors listed above plus file read)"
+    : "";
+  const tierGuidance =
+    `Capability tiers: 'read' permits ALL registered read-only inspection and connector tools in this session${connectorPhrase}, not only file reads; ` +
+    `'artifact' permits artifact_write/artifact_list. Only mutating infrastructure or workspace-write calls require Edit/Auto mode. ` +
+    `A policy denial on one tool (e.g., exec) does not disable other read-only connectors.`;
+  return [
+    "[Runtime Context]",
+    `ai_factory_operations_agent_access_mode=${mode}`,
+    `ai_factory_operations_agent_capabilities=${capabilities.join(",")}`,
+    ...(connectors.length ? [`ai_factory_operations_agent_connectors=${connectors.join(",")}`] : []),
+    tierGuidance,
+    ...(note ? [note] : []),
+  ].join("\n");
 }
