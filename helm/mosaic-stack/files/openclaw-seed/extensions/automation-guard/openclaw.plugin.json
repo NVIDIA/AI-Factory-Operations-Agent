@@ -27,6 +27,10 @@
         "type": "number",
         "minimum": 1000
       },
+      "editDomains": {
+        "type": "array",
+        "items": { "type": "string" }
+      },
       "mcpToolPolicies": {
         "type": "object",
         "additionalProperties": {

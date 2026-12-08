@@ -1496,3 +1496,29 @@ test("installs either the pinned or overridden sandbox archive with checksum ver
     overridden,
   );
 });
+
+test("renders modules.edit.domains into automation-guard config and rejects invalid selectors", () => {
+  const seed = JSON.parse(
+    configMapBlock(
+      render(
+        "--set", "modules.edit.enabled=true",
+        "--set", "modules.edit.domains[0]=kubernetes",
+        "--set", "modules.edit.domains[1]=mcp:inventory",
+        "--show-only", "templates/openclaw-seed-configmap.yaml",
+      ),
+      "openclaw.json",
+    ),
+  );
+  assert.deepEqual(seed.plugins.entries["automation-guard"].config.editDomains, [
+    "kubernetes",
+    "mcp:inventory",
+  ]);
+
+  const invalid = spawnSync(
+    "helm",
+    ["template", "mosaic", chart, "--namespace", "mosaic-test", "--set", "modules.edit.domains[0]=invalid-domain"],
+    { encoding: "utf8" },
+  );
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr, /modules\.edit\.domains\[0\]/);
+});

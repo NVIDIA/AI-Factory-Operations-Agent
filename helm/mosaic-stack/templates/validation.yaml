@@ -306,6 +306,16 @@
 {{- if lt (int .Values.modules.edit.approvalTimeoutMs) 1000 -}}
 {{- fail "modules.edit.approvalTimeoutMs must be at least 1000" -}}
 {{- end -}}
+{{- end -}}
+{{- if not (kindIs "slice" .Values.modules.edit.domains) -}}
+{{- fail "modules.edit.domains must be a list of domain selectors" -}}
+{{- end -}}
+{{- range $index, $domain := .Values.modules.edit.domains -}}
+{{- if or (not (kindIs "string" $domain)) (not (regexMatch "^(kubernetes|bcm|ssh|mcp|workspace|unknown|mcp:[a-z]([-a-z0-9]*[a-z0-9])?)$" $domain)) -}}
+{{- fail (printf "modules.edit.domains[%d] (%v) must be kubernetes, bcm, ssh, mcp, mcp:<server>, workspace, or unknown" $index $domain) -}}
+{{- end -}}
+{{- end -}}
+{{- if .Values.modules.edit.enabled -}}
 {{- if and .Values.modules.edit.kubernetes.enabled (not .Values.modules.kubernetes.enabled) -}}
 {{- fail "modules.edit.kubernetes.enabled=true requires modules.kubernetes.enabled=true" -}}
 {{- end -}}

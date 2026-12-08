@@ -60,7 +60,9 @@ Read-only execution is not a confidentiality boundary. A diagnostic command can 
 
 ## Approval And Auto
 
-With `modules.edit.hitl=true`, Edit-mode mutations pause before execution and expose the exact operation to the user. Denial, expiration, or an unavailable approval service fails closed. Approval is scoped to one operation and does not change the conversation mode.
+With `modules.edit.hitl=true`, Edit-mode mutations pause before execution and expose the exact operation to the user. Built-in infrastructure plugins (`kubernetes`, `bcm`, and `remote-ssh`) present domain-specific approval summaries, while `automation-guard` enforces per-call approval for workspace file writes, configured MCP tools outside `viewTools`, and unclassified tools. Denial, expiration, or an unavailable approval service fails closed. Approval is scoped to one operation and does not change the conversation mode.
+
+To limit which mutation categories Edit or Auto can exercise, set `modules.edit.domains` (for example `["kubernetes"]` or `["kubernetes", "mcp:inventory"]`). Supported domain selectors are `kubernetes`, `bcm`, `ssh`, `mcp`, `mcp:<server>`, `workspace`, and `unknown`; leaving `modules.edit.domains` empty permits all enabled edit backends.
 
 Auto presents a warning before activation, then executes the same validated mutation tools without approval. The warning is a user acknowledgement, not the enforcement mechanism. Server-side session state, tool validators, Kubernetes RBAC, Base Command Manager credentials, configured SSH hosts, and audit records continue to apply.
 

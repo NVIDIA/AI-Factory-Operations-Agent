@@ -93,6 +93,8 @@ modules:
     enabled: false
     hitl: true
     approvalTimeoutMs: 120000
+    # Optional allowlist of mutation domains (kubernetes, bcm, ssh, mcp, mcp:<server>, workspace, unknown); empty permits all enabled edit backends.
+    domains: []
     kubernetes:
       enabled: true
       existingClusterRole: ""
