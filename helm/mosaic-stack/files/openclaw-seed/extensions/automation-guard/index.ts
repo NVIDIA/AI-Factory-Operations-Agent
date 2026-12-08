@@ -6,16 +6,46 @@ import {
   clearRunAccess,
   configureIdentityApprovalBroker,
   configureMcpToolPolicies,
-  contextAllowsMutation,
+  contextAllowsToolMutation,
   contextSkipsApproval,
   isReadonlyAutomationSession,
+  normalizeEditDomains,
   requestIdentityApproval,
   sessionAccessExtension,
   setRunAccess,
   toolAccess,
+  toolMutationDomain,
   toolRequiresEdit,
+  toolRequiresGuardApproval,
+  type ToolAccess,
 } from "../automation-context.ts";
 import { installSlackApprovalBroker } from "./slack-approval.ts";
+
+function formatGuardApproval(toolName: unknown, params: unknown, access: ToolAccess, timeoutMs: number, toolCallId?: string) {
+  const safeName = typeof toolName === "string" && toolName.trim() ? toolName.trim() : "";
+  if (access === "unknown") {
+    return {
+      toolCallId,
+      toolName: safeName || undefined,
+      title: "Unclassified tool",
+      description: `Allow ${safeName || "this unclassified tool"} for this request?`.slice(0, 256),
+      severity: "critical" as const,
+      timeoutMs,
+    };
+  }
+  const target = toolMutationDomain(toolName, params);
+  const title = target?.domain === "mcp"
+    ? `MCP tool on ${target.server || "server"}`.slice(0, 80)
+    : "Workspace write tool";
+  return {
+    toolCallId,
+    toolName: safeName || undefined,
+    title,
+    description: `Allow ${safeName || "this edit tool"} for this request?`.slice(0, 256),
+    severity: "warning" as const,
+    timeoutMs,
+  };
+}
 
 export default definePluginEntry({
   id: "automation-guard",
@@ -36,12 +66,13 @@ export default definePluginEntry({
     const approvalTimeoutMs = typeof pluginConfig.approvalTimeoutMs === "number"
       ? pluginConfig.approvalTimeoutMs
       : 120_000;
+    const editDomains = normalizeEditDomains(pluginConfig.editDomains);
     configureMcpToolPolicies(pluginConfig.mcpToolPolicies);
     const slackEditUserIds = Array.isArray(pluginConfig.slackEditUserIds)
       ? pluginConfig.slackEditUserIds.filter((id): id is string => typeof id === "string" && id.length > 0)
       : [];
     if (slackEnabled) {
-      configureIdentityApprovalBroker(installSlackApprovalBroker(api, slackEditUserIds));
+      configureIdentityApprovalBroker(installSlackApprovalBroker(api, slackEditUserIds), "slack");
       api.on("before_prompt_build", (_event, context) => {
         if (context.channel !== "slack" && context.messageProvider !== "slack") return;
         const mode = editEnabled && context.senderId && slackEditUserIds.includes(context.senderId)
@@ -51,6 +82,7 @@ export default definePluginEntry({
           mode,
           provider: "slack",
           ...(context.senderId ? { senderId: context.senderId } : {}),
+          ...(editDomains ? { domains: editDomains } : {}),
         });
         return {
           prependContext: `[Runtime Context]\nai_factory_operations_agent_access_mode=${mode}\nThis access mode is authoritative for the current Slack user.`,
@@ -64,28 +96,25 @@ export default definePluginEntry({
       description: "Blocks mutating tools in automated and view-mode sessions.",
       async evaluate(event, context) {
         let mutating = false;
-        let access = "unknown";
+        let access: ToolAccess = "unknown";
+        let guardApproval = true;
         try {
           access = toolAccess(event.toolName, event.params);
           mutating = toolRequiresEdit(event.toolName, event.params);
+          guardApproval = toolRequiresGuardApproval(event.toolName, event.params);
         } catch {
           mutating = true;
+          access = "unknown";
+          guardApproval = true;
         }
         if (!mutating) return;
         const automated = isReadonlyAutomationSession(context.sessionKey);
-        if (automated || !contextAllowsMutation(editEnabled, context)) return {
+        if (automated || !contextAllowsToolMutation(editEnabled, context, event.toolName, event.params, editDomains)) return {
           block: true,
           blockReason: "This tool call is not permitted by the session access policy. Other tool calls and integrations may still be available; this denial applies only to the attempted call.",
         };
-        if (access !== "unknown" || !hitl || contextSkipsApproval(context)) return;
-        const approval = {
-          toolCallId: event.toolCallId,
-          toolName: event.toolName,
-          title: "Unclassified tool",
-          description: `Allow ${event.toolName || "this unclassified tool"} for this request?`.slice(0, 256),
-          severity: "critical" as const,
-          timeoutMs: approvalTimeoutMs,
-        };
+        if (!guardApproval || !hitl || contextSkipsApproval(context)) return;
+        const approval = formatGuardApproval(event.toolName, event.params, access, approvalTimeoutMs, event.toolCallId);
         const identityDecision = await requestIdentityApproval(context, approval);
         if (identityDecision === "allow") return;
         if (identityDecision) return {
