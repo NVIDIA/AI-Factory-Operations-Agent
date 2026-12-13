@@ -1,0 +1,33 @@
+{
+  "skill_name": "grafana",
+  "evals": [
+    {
+      "id": "explicit-positive.v1",
+      "prompt": "Create a Grafana dashboard showing GPU temperature and power usage per node over the last 6 hours.",
+      "expected_skill": "grafana",
+      "expected_output": "Discovers datasources, validates DCGM PromQL panels, creates the dashboard, and reports the opened UID.",
+      "assertions": [
+        "Discovers datasources before calling grafana_dashboard_create.",
+        "Claims success only after created: true is returned."
+      ]
+    },
+    {
+      "id": "implicit-symptom-positive.v1",
+      "prompt": "Build a side-by-side visualization panel of InfiniBand RX bytes and Loki error logs for the mosaic namespace.",
+      "expected_skill": "grafana",
+      "expected_output": "Creates a mixed Prometheus + Loki dashboard with explicit datasource UIDs.",
+      "assertions": [
+        "Passes explicit Loki datasource type and discovered UID on log panels."
+      ]
+    },
+    {
+      "id": "near-miss-negative.v1",
+      "prompt": "What is the current max GPU temperature right now across the cluster?",
+      "expected_skill": null,
+      "expected_output": "Answers the single instant metric query via observability without creating a dashboard.",
+      "assertions": [
+        "Does not create a new Grafana dashboard when no chart/dashboard was requested."
+      ]
+    }
+  ]
+}

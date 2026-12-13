@@ -1,0 +1,33 @@
+{
+  "skill_name": "slurm",
+  "evals": [
+    {
+      "id": "explicit-positive.v1",
+      "prompt": "Investigate why Slurm job 90812 failed and summarize the root cause in a table.",
+      "expected_skill": "slurm",
+      "expected_output": "Calls slurm_job_evidence first, checks fallback sacct/scontrol if needed, and reports the first concrete log error.",
+      "assertions": [
+        "Calls slurm_job_evidence before falling back to sandbox sacct/scontrol.",
+        "Reports job_id, state, exit_reason, log_path, root_cause, confidence, and next_action."
+      ]
+    },
+    {
+      "id": "implicit-symptom-positive.v1",
+      "prompt": "sbatch job nemo-run-77 exited with status 137:0; check the accounting record and job log.",
+      "expected_skill": "slurm",
+      "expected_output": "Collects Slurm accounting and job stdout/stderr evidence to isolate the failure.",
+      "assertions": [
+        "Continues checking remaining Slurm sources if one path is unavailable."
+      ]
+    },
+    {
+      "id": "near-miss-negative.v1",
+      "prompt": "List all BCM device categories and check if node dgx-08 is powered on via Redfish.",
+      "expected_skill": null,
+      "expected_output": "Routes BCM category and Redfish power queries to the bcm skill.",
+      "assertions": [
+        "Does not activate slurm for BCM category or BMC Redfish queries."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "skill_name": "iraop",
+  "evals": [
+    {
+      "id": "explicit-positive.v1",
+      "prompt": "Search our uploaded knowledge-base docs in IRAOP for the SuperPOD NVLink troubleshooting checklist.",
+      "expected_skill": "iraop",
+      "expected_output": "Lists collections via iraop_list_collections and runs iraop_query with depth quick.",
+      "assertions": [
+        "Uses depth: 'quick' by default unless deep synthesis is requested.",
+        "Distinguishes documented guidance from live cluster observations."
+      ]
+    },
+    {
+      "id": "implicit-symptom-positive.v1",
+      "prompt": "What do the official GB200 operational manuals say about prerequisites before draining a compute tray?",
+      "expected_skill": "iraop",
+      "expected_output": "Queries iraop_query and summarizes documented prerequisites and caveats.",
+      "assertions": [
+        "Does not blindly retry iraop_query in the same turn if a timeout occurs."
+      ]
+    },
+    {
+      "id": "near-miss-negative.v1",
+      "prompt": "List all CrashLoopBackOff pods in namespace kube-system right now.",
+      "expected_skill": null,
+      "expected_output": "Queries live Kubernetes pod status with run_kubectl instead of documentation search.",
+      "assertions": [
+        "Does not substitute iraop documentation search for live cluster state."
+      ]
+    }
+  ]
+}

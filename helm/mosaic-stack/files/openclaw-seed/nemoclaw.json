@@ -60,9 +60,7 @@
   },
   "agents": {
     "defaults": {
-      {{- if .Values.openclaw.bootstrapSkills }}
-      "bootstrapMaxChars": {{ add 1024 (len (tpl (.Files.Get "files/openclaw-seed/workspace/AGENTS.md") .)) }},
-      {{- end }}
+      "bootstrapMaxChars": {{ max 20000 (add 2048 (len (tpl (.Files.Get "files/openclaw-seed/workspace/AGENTS.md") .))) }},
       "memorySearch": {
         "provider": "none",
         "store": {
@@ -75,14 +73,15 @@
       "model": {
         "primary": "llm/{{ include "mosaic-stack.llmModel" . }}"
       },
-      "skills": [
-        "bcm",
-        "gpu-networking",
-        "hardware-agent",
-        "iraop",
-        "observability",
-        "slurm"
-      ],
+      {{- $enabledSkills := list "gpu-networking" "remote-diagnostics" -}}
+      {{- if .Values.modules.kubernetes.enabled }}{{- $enabledSkills = append $enabledSkills "kubernetes" }}{{- end -}}
+      {{- if eq (include "mosaic-stack.bcmEnabled" .) "true" }}{{- $enabledSkills = append $enabledSkills "bcm" }}{{- end -}}
+      {{- if and .Values.modules.observability.enabled .Values.modules.grafana.enabled }}{{- $enabledSkills = append $enabledSkills "grafana" }}{{- end -}}
+      {{- if .Values.modules.diagnostics.enabled }}{{- $enabledSkills = append $enabledSkills "hardware-agent" }}{{- end -}}
+      {{- if .Values.modules.research.enabled }}{{- $enabledSkills = append $enabledSkills "iraop" }}{{- end -}}
+      {{- if .Values.modules.observability.enabled }}{{- $enabledSkills = append $enabledSkills "observability" }}{{- end -}}
+      {{- if .Values.modules.slurm.enabled }}{{- $enabledSkills = append $enabledSkills "slurm" }}{{- end }}
+      "skills": {{ $enabledSkills | sortAlpha | toJson }},
       "thinkingDefault": {{ $thinkingDefault | quote }},
       "reasoningDefault": "off",
       {{- if .Values.openclaw.slack.enabled }}

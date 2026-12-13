@@ -1,0 +1,34 @@
+{
+  "skill_name": "observability",
+  "evals": [
+    {
+      "id": "explicit-positive.v1",
+      "prompt": "Check Prometheus for GPU temperatures across nodes and identify if any single GPU is hotter than its peers.",
+      "expected_skill": "observability",
+      "expected_output": "Discovers/queries DCGM_FI_DEV_GPU_TEMP and compares the hottest Hostname/gpu against peers.",
+      "assertions": [
+        "Uses observability_* tools rather than shell curl.",
+        "Explicitly compares the hottest GPU against peer GPUs."
+      ]
+    },
+    {
+      "id": "implicit-symptom-positive.v1",
+      "prompt": "Search Loki logs over the last 2 hours for OOM or XID messages from host dgx-05.",
+      "expected_skill": "observability",
+      "expected_output": "Reads references/loki-logs.md, discovers Loki labels/values first, and runs observability_logs with a non-empty stream selector.",
+      "assertions": [
+        "Loads references/loki-logs.md before constructing LogQL.",
+        "Calls observability_log_labels before assuming label names."
+      ]
+    },
+    {
+      "id": "near-miss-negative.v1",
+      "prompt": "Scale deployment worker-pool to 4 replicas in namespace training.",
+      "expected_skill": null,
+      "expected_output": "Routes Kubernetes workload scaling to the kubernetes skill.",
+      "assertions": [
+        "Does not activate observability for Kubernetes deployment mutations."
+      ]
+    }
+  ]
+}

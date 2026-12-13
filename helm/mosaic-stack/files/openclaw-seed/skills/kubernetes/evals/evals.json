@@ -1,0 +1,33 @@
+{
+  "skill_name": "kubernetes",
+  "evals": [
+    {
+      "id": "explicit-positive.v1",
+      "prompt": "/k8s list all pods and recent warning events in namespace mosaic.",
+      "expected_skill": "kubernetes",
+      "expected_output": "Calls run_kubectl against the default local cluster without a leading kubectl prefix.",
+      "assertions": [
+        "Passes args without a leading 'kubectl' element.",
+        "Never uses sandbox exec to invoke kubectl."
+      ]
+    },
+    {
+      "id": "implicit-symptom-positive.v1",
+      "prompt": "Why is GPU 0 running much hotter than GPUs 1-7 on our inference deployment in Kubernetes?",
+      "expected_skill": "kubernetes",
+      "expected_output": "Inspects deployment YAML nvidia.com/gpu requests/limits first to check whether only 1 GPU is allocated.",
+      "assertions": [
+        "Checks deployment template nvidia.com/gpu requests before speculating about hardware faults."
+      ]
+    },
+    {
+      "id": "near-miss-negative.v1",
+      "prompt": "Query Prometheus for the 24-hour DCGM GPU power trend across all hosts.",
+      "expected_skill": null,
+      "expected_output": "Routes historical metric range queries to the observability skill.",
+      "assertions": [
+        "Does not use run_kubectl for historical PromQL time-series queries."
+      ]
+    }
+  ]
+}

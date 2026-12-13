@@ -158,7 +158,9 @@ spec:
                 /home/node/.openclaw/workspace/skills/diagnostic-agent \
                 /home/node/.openclaw/workspace/skills/hardware-agent \
                 /home/node/.openclaw/workspace/skills/iraop \
+                /home/node/.openclaw/workspace/skills/kubernetes \
                 /home/node/.openclaw/workspace/skills/observability \
+                /home/node/.openclaw/workspace/skills/remote-diagnostics \
                 /home/node/.openclaw/workspace/skills/slurm
               rm -f /home/node/.openclaw/extensions/automation-context.ts \
                 /home/node/.openclaw/extensions/diagnostic-policy.ts \
@@ -178,7 +180,11 @@ spec:
               {{- if .Values.modules.observability.enabled }}
               mkdir -p /home/node/.openclaw/workspace/skills/observability
               {{- end }}
+              {{- if and .Values.modules.observability.enabled .Values.modules.grafana.enabled }}
+              mkdir -p /home/node/.openclaw/workspace/skills/grafana
+              {{- end }}
               {{- if .Values.modules.kubernetes.enabled }}
+              mkdir -p /home/node/.openclaw/workspace/skills/kubernetes
               mkdir -p /home/node/.openclaw/extensions/kubernetes
               cp /seed/kubernetes.index.ts /home/node/.openclaw/extensions/kubernetes/index.ts
               cp /seed/kubernetes.policy.ts /home/node/.openclaw/extensions/kubernetes/policy.ts
@@ -236,8 +242,12 @@ spec:
               {{- end }}
               cp /seed/openclaw.json /home/node/.openclaw/openclaw.json
               rm -rf /home/node/.openclaw/identity /home/node/.openclaw/devices
-              mkdir -p /home/node/.openclaw/workspace/skills/gpu-networking
+              mkdir -p /home/node/.openclaw/workspace/skills/gpu-networking /home/node/.openclaw/workspace/skills/remote-diagnostics
               cp /seed/gpu-networking.SKILL.md /home/node/.openclaw/workspace/skills/gpu-networking/SKILL.md
+              cp /seed/remote-diagnostics.SKILL.md /home/node/.openclaw/workspace/skills/remote-diagnostics/SKILL.md
+              {{- if .Values.modules.kubernetes.enabled }}
+              cp /seed/kubernetes.SKILL.md /home/node/.openclaw/workspace/skills/kubernetes/SKILL.md
+              {{- end }}
               documentation=/home/node/.openclaw/workspace/product-docs
               rm -rf "$documentation" /home/node/.openclaw/workspace/skills/agent-documentation
               mkdir -p "$documentation"
@@ -257,6 +267,9 @@ spec:
               {{- end }}
               {{- if .Values.modules.observability.enabled }}
               cp /seed/observability.SKILL.md /home/node/.openclaw/workspace/skills/observability/SKILL.md
+              {{- if .Values.modules.grafana.enabled }}
+              cp /seed/grafana.SKILL.md /home/node/.openclaw/workspace/skills/grafana/SKILL.md
+              {{- end }}
               cp /seed/observability.index.ts /home/node/.openclaw/extensions/observability/index.ts
               cp /seed/observability.loki.ts /home/node/.openclaw/extensions/observability/loki.ts
               cp /seed/observability.grafana.ts /home/node/.openclaw/extensions/observability/grafana.ts

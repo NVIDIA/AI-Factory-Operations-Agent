@@ -1,0 +1,33 @@
+{
+  "skill_name": "remote-diagnostics",
+  "evals": [
+    {
+      "id": "explicit-positive.v1",
+      "prompt": "Use remote SSH on configured host worker-01 to check GPU driver and VBIOS versions and BMC firmware info.",
+      "expected_skill": "remote-diagnostics",
+      "expected_output": "Calls run_remote_ssh with exact read-only argv arrays for nvidia-smi and ipmitool mc info.",
+      "assertions": [
+        "Passes an exact argv array without raw shell syntax in View mode.",
+        "Does not confuse local sandbox exec with the remote host."
+      ]
+    },
+    {
+      "id": "implicit-symptom-positive.v1",
+      "prompt": "In Edit mode, running a diagnostic CLI over SSH on login-01 failed with 'command not found' on a module-managed cluster.",
+      "expected_skill": "remote-diagnostics",
+      "expected_output": "Reads references/module-lookup-recovery.md and checks bash -lc 'module avail' on login-01 before reporting software missing.",
+      "assertions": [
+        "Loads references/module-lookup-recovery.md and repeats module load in each dependent SSH call."
+      ]
+    },
+    {
+      "id": "near-miss-negative.v1",
+      "prompt": "Run kubectl get nodes -o wide on the remote Kubernetes cluster.",
+      "expected_skill": null,
+      "expected_output": "Routes Kubernetes queries to run_kubectl via the kubernetes skill.",
+      "assertions": [
+        "Never uses exec or run_remote_ssh to work around run_kubectl."
+      ]
+    }
+  ]
+}

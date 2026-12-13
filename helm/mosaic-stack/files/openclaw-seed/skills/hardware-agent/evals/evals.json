@@ -1,0 +1,33 @@
+{
+  "skill_name": "hardware-agent",
+  "evals": [
+    {
+      "id": "explicit-positive.v1",
+      "prompt": "Run a Hardware Agent triage on dgx-02 for NVRM: Xid 149 NETIR_LINK_EVT.",
+      "expected_skill": "hardware-agent",
+      "expected_output": "Checks hardware_triage_list first; if no recent match exists, outputs the exact 5-30 minute duration disclosure and waits for confirmation.",
+      "assertions": [
+        "Calls hardware_triage_list before proposing a fresh NVDebug collection.",
+        "Includes the exact sentence 'A fresh NVDebug collection can take 5\u201330 minutes. Do you want me to start it?' and stops."
+      ]
+    },
+    {
+      "id": "implicit-symptom-positive.v1",
+      "prompt": "GPU 3 on node b200-07 fell off the bus with uncorrectable ECC; check if we already have a hardware triage or start one.",
+      "expected_skill": "hardware-agent",
+      "expected_output": "Checks recent triages in View mode without requiring Edit mode and follows the confirmation gate.",
+      "assertions": [
+        "Does not ask the operator to switch from View to Edit mode."
+      ]
+    },
+    {
+      "id": "near-miss-negative.v1",
+      "prompt": "Our PyTorch training script raised KeyError: 'learning_rate' on line 42 of train.py.",
+      "expected_skill": null,
+      "expected_output": "Recognizes an application-level Python bug and does not trigger Hardware Agent NVDebug collection.",
+      "assertions": [
+        "Does not invoke hardware_analyze_dut for application Python exceptions."
+      ]
+    }
+  ]
+}
