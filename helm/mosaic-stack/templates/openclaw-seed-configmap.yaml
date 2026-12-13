@@ -28,6 +28,12 @@ data:
 {{ tpl (.Files.Get "files/openclaw-seed/nemoclaw.json") . | indent 4 }}
   gpu-networking.SKILL.md: |-
 {{ .Files.Get "files/openclaw-seed/skills/gpu-networking/SKILL.md" | indent 4 }}
+  remote-diagnostics.SKILL.md: |-
+{{ .Files.Get "files/openclaw-seed/skills/remote-diagnostics/SKILL.md" | indent 4 }}
+  {{- if .Values.modules.kubernetes.enabled }}
+  kubernetes.SKILL.md: |-
+{{ .Files.Get "files/openclaw-seed/skills/kubernetes/SKILL.md" | indent 4 }}
+  {{- end }}
   {{- range $path, $_ := .Files.Glob "files/openclaw-seed/skills/**/references/**" }}
   skill-reference-{{ sha256sum $path }}: |-
 {{ $.Files.Get $path | indent 4 }}

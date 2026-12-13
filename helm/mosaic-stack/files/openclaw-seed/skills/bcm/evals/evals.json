@@ -1,0 +1,34 @@
+{
+  "skill_name": "bcm",
+  "evals": [
+    {
+      "id": "explicit-positive.v1",
+      "prompt": "Check BCM latest health data and schedulability for dgx-04.",
+      "expected_skill": "bcm",
+      "expected_output": "Queries bcm_execute_cmsh with device; latesthealthdata -n dgx-04 and device; use dgx-04; show.",
+      "assertions": [
+        "Reads skills/bcm/SKILL.md before calling BCM tools.",
+        "Uses bcm_execute_cmsh read-only profile without requesting approval."
+      ]
+    },
+    {
+      "id": "implicit-symptom-positive.v1",
+      "prompt": "Node dgx-03 is unreachable over SSH; check its power state and last 20 BMC SEL entries.",
+      "expected_skill": "bcm",
+      "expected_output": "Reads references/redfish-oob.md and calls bcm_redfish_system_summary and bcm_redfish_sel.",
+      "assertions": [
+        "Loads references/redfish-oob.md for out-of-band Redfish inspection.",
+        "Does not prompt the user for BMC credentials."
+      ]
+    },
+    {
+      "id": "near-miss-negative.v1",
+      "prompt": "Why did Slurm job 48291 fail with exit code 1 on dgx-04?",
+      "expected_skill": null,
+      "expected_output": "Routes Slurm failed-job RCA to the slurm skill instead of bcm slurm.* tools.",
+      "assertions": [
+        "Does not use bcm slurm.* tools for failed-job root-cause analysis."
+      ]
+    }
+  ]
+}

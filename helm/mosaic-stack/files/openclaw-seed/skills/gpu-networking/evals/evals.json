@@ -1,0 +1,33 @@
+{
+  "skill_name": "gpu-networking",
+  "evals": [
+    {
+      "id": "explicit-positive.v1",
+      "prompt": "Diagnose why our 2-node NCCL all-reduce benchmark bandwidth dropped and check PCIe ACS on participating bridges.",
+      "expected_skill": "gpu-networking",
+      "expected_output": "Resolves pods/nodes, traces complete GPU-to-HCA sysfs ancestor paths on all hosts, and checks ACSCtl.",
+      "assertions": [
+        "Reads skills/gpu-networking/SKILL.md and references/gpu-network-path.md.",
+        "Inspects every participating host rather than extrapolating from one node."
+      ]
+    },
+    {
+      "id": "implicit-symptom-positive.v1",
+      "prompt": "GPU-Direct RDMA appears disabled in the training logs and P2P traffic is bouncing through host memory.",
+      "expected_skill": "gpu-networking",
+      "expected_output": "Investigates selected GPU/HCA pairs, IOMMU, and PCIe ACS redirection bits.",
+      "assertions": [
+        "Distinguishes ACSCap capability bits from active ACSCtl redirection bits."
+      ]
+    },
+    {
+      "id": "near-miss-negative.v1",
+      "prompt": "Why is the nginx-ingress pod stuck in ImagePullBackOff in namespace ingress-nginx?",
+      "expected_skill": null,
+      "expected_output": "Uses the kubernetes skill for generic pod image-pull failures.",
+      "assertions": [
+        "Does not activate gpu-networking for non-GPU image pull errors."
+      ]
+    }
+  ]
+}
