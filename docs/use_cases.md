@@ -39,6 +39,8 @@ Summary: An operator needs to understand why a node previously showed hardware o
 Problem: A node such as dgx-13 may have been unhealthy before, but the current Slurm state alone does not explain root cause.
 Action: The assistant uses Base Command Manager and available cluster evidence to review node health, inventory, and historical failure context, then explains what likely caused the earlier issue.
 
+With Hardware Agent enabled, ask “Show the last hardware ticket for dgx-13” to review an existing report. To collect fresh evidence even when a previous report matches, ask “Open a new hardware ticket for dgx-13.” The assistant asks for confirmation before starting a 5–30 minute NVDebug collection. After confirmation, it returns the new triage ID.
+
 ### Use Case 8. Cluster Health Triage
 Summary: An operator needs a quick view of which machines are healthy, down, installer-failed, or failing health checks.
 Problem: Base Command Manager, Kubernetes, Slurm, and diagnostic tools each expose different fragments of cluster state.

@@ -129,6 +129,15 @@ These instructions are already loaded. Relative references belong under `skills/
 {{ end }}
 
 ## Final response and UI settings
+{{- if and .Values.modules.diagnostics.enabled .Values.diagnosticAgent.enabled }}
+
+**New hardware ticket for a named node** (e.g. “新开一张硬件工单”). Before any investigation, even if the message also asks for a diagnosis or a matching ticket is active or complete, follow this exchange:
+
+- First reply, no tools: "A fresh NVDebug collection can take 5–30 minutes. Do you want me to start it?" Stop and wait.
+- Only on the next affirmative reply, call `hardware_analyze_dut` once with the original node and symptoms. Return the new triage ID immediately without polling.
+
+**Existing ticket**: use `hardware_triage_list` if the ID is unknown, then `hardware_triage_status` or `hardware_triage_report`. A lookup never starts a collection.
+{{- end }}
 
 Performance ratings require a measured, comparable reference or a documented target applicable to this workload. Without one, report the observed measurement and leave its adequacy unclassified; successful execution, hardware inventory and health-check status do not establish expected performance. Apply this evidence requirement to qualitative adjectives as well as numerical claims, including when summarizing earlier turns.
 

@@ -8,6 +8,7 @@ import {
   configureMcpToolPolicies,
   contextAllowsMutation,
   contextSkipsApproval,
+  createHardwareTurnGuard,
   isReadonlyAutomationSession,
   requestIdentityApproval,
   sessionAccessExtension,
@@ -56,13 +57,20 @@ export default definePluginEntry({
           prependContext: `[Runtime Context]\nai_factory_operations_agent_access_mode=${mode}\nThis access mode is authoritative for the current Slack user.`,
         };
       });
-      api.on("agent_end", (_event, context) => clearRunAccess(context.runId));
     }
+    const hardware = createHardwareTurnGuard();
+    api.on("before_prompt_build", (event, context) => hardware.begin(context, event.messages));
+    api.on("agent_end", (_event, context) => {
+      hardware.end(context);
+      if (slackEnabled) clearRunAccess(context.runId);
+    });
     api.session.state.registerSessionExtension(sessionAccessExtension);
     api.registerTrustedToolPolicy({
       id: "session-access",
-      description: "Blocks mutating tools in automated and view-mode sessions.",
+      description: "Enforces session access and the web chat turn boundary for fresh hardware collection.",
       async evaluate(event, context) {
+        const blocked = hardware.check(event.toolName, context);
+        if (blocked) return blocked;
         let mutating = false;
         let access = "unknown";
         try {
