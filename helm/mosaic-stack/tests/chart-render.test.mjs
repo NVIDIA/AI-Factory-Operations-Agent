@@ -162,6 +162,19 @@ test("native memory indexes Markdown and preserves appended notes across restart
   }
 });
 
+test("routes new and existing hardware tickets only when diagnostics are enabled", () => {
+  const seed = ["--show-only", "templates/openclaw-seed-configmap.yaml"];
+  const disabled = configMapBlock(render(...seed), "AGENTS.md");
+  assert.doesNotMatch(disabled, /hardware_analyze_dut|hardware_triage_list/);
+
+  const enabled = configMapBlock(renderDiagnostics(...seed), "AGENTS.md");
+  assert.match(enabled, /new hardware ticket.*before any investigation/i);
+  assert.match(enabled, /matching ticket is active or complete/i);
+  assert.match(enabled, /first reply, no tools.*5[–-]30 minutes.*stop/i);
+  assert.match(enabled, /next affirmative reply.*hardware_analyze_dut.*once.*symptoms/i);
+  assert.match(enabled, /existing ticket.*hardware_triage_list.*hardware_triage_status.*hardware_triage_report/i);
+});
+
 test("generates one internal Hardware Agent credential for the service and OpenClaw", () => {
   const output = renderDiagnostics();
   const apiKey = output.match(/name: diagnostic-agent-auth[\s\S]*?API_KEY: "([A-Za-z0-9]{48})"/);

@@ -151,6 +151,66 @@ export function isReadonlyAutomationSession(sessionKey: unknown) {
   return readonlyAutomationSource(sessionKey) !== undefined;
 }
 
+const COLLECTION_QUESTION = "A fresh NVDebug collection can take 5–30 minutes. Do you want me to start it?";
+const WEB_SESSION_PREFIX = "agent:default:session-";
+
+function endsWithCollectionQuestion(message: unknown) {
+  if (!message || typeof message !== "object") return false;
+  const { role, content, stopReason } = message as Record<string, unknown>;
+  if (role !== "assistant" || stopReason !== "stop") return false;
+  const text = Array.isArray(content)
+    ? content.filter(part => part?.type === "text").map(part => part.text).join("")
+    : content;
+  return typeof text === "string" && text.trimEnd().replaceAll("5-30", "5–30").endsWith(COLLECTION_QUESTION);
+}
+
+// The model interprets the reply in context. Enforce the turn boundary using
+// gateway history, never a confirmation flag or session key supplied by the tool.
+export function createHardwareTurnGuard() {
+  const turns = new Map<string, "asked" | "attempted">();
+  const statusChecks = new Map<string, Set<string>>();
+  function key({ sessionKey, runId }: ToolContext) {
+    if (sessionKey?.startsWith(WEB_SESSION_PREFIX) && runId) return JSON.stringify([sessionKey, runId]);
+  }
+  return {
+    begin(context: ToolContext & { trigger?: string }, history: readonly unknown[] = []) {
+      const id = key(context);
+      if (id && context.trigger === "user" && !turns.has(id) && endsWithCollectionQuestion(history.at(-1))) {
+        turns.set(id, "asked");
+      }
+    },
+    check(tool: string, context: ToolContext, params?: Record<string, unknown>) {
+      if (tool !== "hardware_analyze_dut" && !tool.startsWith("hardware_triage_")) return;
+      if (!context.sessionKey?.startsWith(WEB_SESSION_PREFIX)) return;
+      const id = key(context);
+      if (id && turns.get(id) === "attempted") {
+        return { block: true, blockReason: "Do not retry or poll this turn. Return the submission result to the user." };
+      }
+      if (tool === "hardware_triage_status" && id && typeof params?.triage_id === "string") {
+        const ticket = params.triage_id.trim().toLowerCase();
+        const seen = statusChecks.get(id) ?? new Set<string>();
+        if (seen.has(ticket)) {
+          return { block: true, blockReason: "Report the status already returned for this ticket. Do not poll again this turn." };
+        }
+        seen.add(ticket);
+        statusChecks.set(id, seen);
+      }
+      if (tool !== "hardware_analyze_dut") return;
+      if (!id || turns.get(id) !== "asked") {
+        return { block: true, blockReason: `Ask "${COLLECTION_QUESTION}" and wait for the next affirmative reply.` };
+      }
+      turns.set(id, "attempted");
+    },
+    end(context: ToolContext) {
+      const id = key(context);
+      if (id) {
+        turns.delete(id);
+        statusChecks.delete(id);
+      }
+    },
+  };
+}
+
 export function sessionAccessMode(state: unknown) {
   if (!state || typeof state !== "object" || Array.isArray(state)) return "view";
   const mode = (state as { mode?: unknown }).mode;

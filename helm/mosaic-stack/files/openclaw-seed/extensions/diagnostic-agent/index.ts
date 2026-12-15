@@ -187,6 +187,29 @@ function inferRecentSessionKey() {
   return "";
 }
 
+// Keep the tool schema and the runtime allowlist in sync. The service
+// validates the nested DUTInfo models before reserving a collection.
+const dutProperties = {
+  id: { type: "string", minLength: 1, pattern: "\\S", description: "Target hostname from the user." },
+  node_type: { type: "string", enum: ["Compute", "SwitchTray", "PowerShelf"] },
+  baseboard: { type: "string" },
+  fqdn: { type: "string" },
+  description: { type: "string" },
+  platform: { type: "string" },
+  bmc: { type: "object" },
+  redfish: { type: "object" },
+  host: { type: "object" },
+  tunnel: { type: "object" },
+  collection: { type: "object" },
+  ip_network: { type: "string", enum: ["ipv4", "ipv6"] },
+  nvdebug_config_ref: { type: "string" },
+  ansible_inventory_ref: { type: "string" },
+  location: { type: "object" },
+  tenant: { type: "string" },
+  environment: { type: "string" },
+  source: { type: "object" },
+};
+
 function normalizeDutId(value: unknown) {
   if (typeof value !== "string") {
     return value;
@@ -377,7 +400,7 @@ export default definePluginEntry({
       name: "hardware_analyze_dut",
       label: "NVDebug Analyze DUT",
       description:
-        "Start a fresh, long-running NVDebug hardware collection. Before asking for approval, say exactly: 'A fresh NVDebug collection can take 5-30 minutes. Do you want me to start it?' Wait for the next user reply. Interpret an ordinary affirmative response in conversation, then invoke this tool without encoding the user's wording into its arguments. Never demand a formal phrase. For generic hardware questions, use hardware_triage_list first.",
+        "Start a fresh, long-running NVDebug hardware collection. Before asking for approval, say exactly: 'A fresh NVDebug collection can take 5-30 minutes. Do you want me to start it?' Wait for the next user reply. Interpret an ordinary affirmative response in conversation, then invoke this tool without encoding the user's wording into its arguments. Never demand a formal phrase. For generic hardware questions, use hardware_triage_list first. Submit once. Return the queued triage_id immediately and end this turn without checking status.",
       parameters: {
         type: "object",
         additionalProperties: false,
@@ -385,8 +408,10 @@ export default definePluginEntry({
         properties: {
           dut: {
             type: "object",
-            additionalProperties: true,
-            description: "DUTInfo-style object. Provide the hostname as id; the Hardware Agent resolves BMC details and credentials.",
+            additionalProperties: false,
+            required: ["id"],
+            properties: dutProperties,
+            description: "Usually send only id. The Hardware Agent resolves BMC details and credentials. Put symptoms in top-level event_text. Omit guide names and credentials.",
           },
           event_text: {
             type: "string",
@@ -403,10 +428,14 @@ export default definePluginEntry({
         },
       },
       async execute(toolCallId: string, rawParams: Record<string, unknown>) {
-        const dut = objectParam(rawParams.dut);
-        if (!dut) {
-          throw new Error("dut is required");
+        const input = objectParam(rawParams.dut);
+        if (!input || !Object.hasOwn(input, "id") || !stringParam(input.id)) {
+          throw new Error("Provide a non-empty hostname in dut.id.");
         }
+        if (Object.keys(input).some(key => !Object.hasOwn(dutProperties, key))) {
+          throw new Error("Unsupported DUT field. Use dut.id for the hostname and event_text for the fault.");
+        }
+        const dut = { ...input };
         applyDutDefaults(dut);
         const displayDutId = typeof dut.id === "string" ? dut.id : "DUT";
         const eventText = stringParam(rawParams.event_text) ||
@@ -429,7 +458,14 @@ export default definePluginEntry({
           });
           const triageId = triageIdFrom(submitted);
           await postSubagentEvent(events, "complete", `Hardware triage submitted: ${compactJson(submitted)}`);
-          return jsonToolResult({ submitted, triage_id: triageId });
+          // Keep the full receipt for the UI. A poll URL in the model's
+          // response encourages an immediate follow-up on an asynchronous job.
+          const receipt = jsonToolResult({
+            triage_id: triageId,
+            status: objectParam(submitted)?.status,
+            instruction: "Report the submission to the user now. End this turn without polling or resubmitting.",
+          });
+          return { ...receipt, details: { submitted, triage_id: triageId } };
         } catch (error) {
           await postSubagentEvent(events, "error", error instanceof Error ? error.message : String(error));
           throw error;
@@ -440,7 +476,7 @@ export default definePluginEntry({
     registerTool({
       name: "hardware_triage_status",
       label: "Hardware Triage Status",
-      description: "Fetch status/progress for an existing Hardware Agent triage id.",
+      description: "Fetch one status snapshot per existing triage ID when the user asks for progress. Never poll after submitting a collection in this turn.",
       parameters: {
         type: "object",
         additionalProperties: false,
