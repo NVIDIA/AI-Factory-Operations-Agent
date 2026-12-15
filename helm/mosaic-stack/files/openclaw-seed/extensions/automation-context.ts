@@ -168,6 +168,7 @@ function endsWithCollectionQuestion(message: unknown) {
 // gateway history, never a confirmation flag or session key supplied by the tool.
 export function createHardwareTurnGuard() {
   const turns = new Map<string, "asked" | "attempted">();
+  const statusChecks = new Map<string, Set<string>>();
   function key({ sessionKey, runId }: ToolContext) {
     if (sessionKey?.startsWith(WEB_SESSION_PREFIX) && runId) return JSON.stringify([sessionKey, runId]);
   }
@@ -178,12 +179,21 @@ export function createHardwareTurnGuard() {
         turns.set(id, "asked");
       }
     },
-    check(tool: string, context: ToolContext) {
+    check(tool: string, context: ToolContext, params?: Record<string, unknown>) {
       if (tool !== "hardware_analyze_dut" && !tool.startsWith("hardware_triage_")) return;
       if (!context.sessionKey?.startsWith(WEB_SESSION_PREFIX)) return;
       const id = key(context);
       if (id && turns.get(id) === "attempted") {
         return { block: true, blockReason: "Do not retry or poll this turn. Return the submission result to the user." };
+      }
+      if (tool === "hardware_triage_status" && id && typeof params?.triage_id === "string") {
+        const ticket = params.triage_id.trim().toLowerCase();
+        const seen = statusChecks.get(id) ?? new Set<string>();
+        if (seen.has(ticket)) {
+          return { block: true, blockReason: "Report the status already returned for this ticket. Do not poll again this turn." };
+        }
+        seen.add(ticket);
+        statusChecks.set(id, seen);
       }
       if (tool !== "hardware_analyze_dut") return;
       if (!id || turns.get(id) !== "asked") {
@@ -193,7 +203,10 @@ export function createHardwareTurnGuard() {
     },
     end(context: ToolContext) {
       const id = key(context);
-      if (id) turns.delete(id);
+      if (id) {
+        turns.delete(id);
+        statusChecks.delete(id);
+      }
     },
   };
 }

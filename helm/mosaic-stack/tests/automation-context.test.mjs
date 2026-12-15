@@ -226,3 +226,19 @@ test("View permits dashboard authoring while infrastructure changes still requir
     assert.equal(toolRequiresEdit(name), true, name);
   }
 });
+
+test("web status lookups are limited to one snapshot per ticket per run", () => {
+  const guard = createHardwareTurnGuard();
+  const check = (id, context = webTurn) => guard.check("hardware_triage_status", context, { triage_id: id });
+  assert.equal(check("ticket-a"), undefined);
+  assert.equal(check(" TICKET-A ").block, true);
+  assert.equal(check("ticket-b"), undefined);
+  assert.equal(guard.check("hardware_triage_report", webTurn, { triage_id: "ticket-a" }), undefined);
+  assert.equal(check("ticket-a", { ...webTurn, runId: "run-2" }), undefined);
+  assert.equal(check("ticket-a", { ...webTurn, sessionKey: "agent:default:session-b" }), undefined);
+  for (let i = 0; i < 2; i++) {
+    assert.equal(check("ticket-a", { ...webTurn, sessionKey: "agent:default:slack" }), undefined);
+  }
+  guard.end(webTurn);
+  assert.equal(check("ticket-a"), undefined);
+});

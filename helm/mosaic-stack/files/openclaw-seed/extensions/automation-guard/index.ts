@@ -69,7 +69,7 @@ export default definePluginEntry({
       id: "session-access",
       description: "Enforces session access and the web chat turn boundary for fresh hardware collection.",
       async evaluate(event, context) {
-        const blocked = hardware.check(event.toolName, context);
+        const blocked = hardware.check(event.toolName, context, event.params);
         if (blocked) return blocked;
         let mutating = false;
         let access = "unknown";
