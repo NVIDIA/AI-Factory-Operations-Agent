@@ -154,8 +154,26 @@
     "servers": {{ $managedMcpServers | toJson }}
   },
   {{- end }}
-  {{- if .Values.openclaw.slack.enabled }}
+  {{- if or .Values.openclaw.slack.enabled .Values.openclaw.msteamsGraph.enabled }}
   "channels": {
+    {{- $hasPrevChannel := false -}}
+    {{- if .Values.openclaw.msteamsGraph.enabled }}
+    "msteams-graph": {
+      "enabled": true,
+      {{- with .Values.openclaw.msteamsGraph.defaultAccount }}
+      "defaultAccount": {{ . | quote }},
+      {{- end }}
+      "senderId": {{ .Values.openclaw.msteamsGraph.senderId | quote }},
+      "senderUpn": {{ .Values.openclaw.msteamsGraph.senderUpn | quote }},
+      "pollSeconds": {{ .Values.openclaw.msteamsGraph.pollSeconds }},
+      "publicUrlRewriteFrom": {{ .Values.openclaw.msteamsGraph.publicUrlRewriteFrom | toJson }},
+      "publicUrlRewriteTo": {{ .Values.openclaw.msteamsGraph.publicUrlRewriteTo | quote }},
+      "accounts": {{ .Values.openclaw.msteamsGraph.accounts | toJson }}
+    }
+    {{- $hasPrevChannel = true -}}
+    {{- end }}
+    {{- if .Values.openclaw.slack.enabled }}
+    {{- if $hasPrevChannel }},{{- end }}
     "slack": {
       "enabled": true,
       "mode": "socket",
@@ -190,6 +208,7 @@
       "unfurlLinks": false,
       "unfurlMedia": false
     }
+    {{- end }}
   },
   {{- end }}
   "models": {
@@ -243,7 +262,8 @@
       "observability",
       "remote-ssh",
       "slurm",
-      "llm"{{- if .Values.openclaw.slack.enabled }},
+      "llm"{{- if .Values.openclaw.msteamsGraph.enabled }},
+      "msteams-graph"{{- end }}{{- if .Values.openclaw.slack.enabled }},
       "slack"{{- end }}{{- if .Values.modules.webSearch.enabled }},
       {{ .Values.modules.webSearch.provider | quote }}{{- end }}
     ],
@@ -279,7 +299,10 @@
       },
       "llm": {
         "enabled": true
-      }{{- if .Values.openclaw.slack.enabled }},
+      }{{- if .Values.openclaw.msteamsGraph.enabled }},
+      "msteams-graph": {
+        "enabled": true
+      }{{- end }}{{- if .Values.openclaw.slack.enabled }},
       "slack": {
         "enabled": true
       }{{- end }}{{- if .Values.modules.webSearch.enabled }},

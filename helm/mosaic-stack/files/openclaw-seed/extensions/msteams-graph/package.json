@@ -1,0 +1,13 @@
+{
+  "name": "@mosaic/msteams-graph-channel",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Native OpenClaw channel plugin for Microsoft Teams via outbound delegated Microsoft Graph polling",
+  "type": "module",
+  "openclaw": {
+    "extensions": [
+      "./index.ts"
+    ]
+  }
+}
