@@ -546,6 +546,8 @@ const msTeamsGraphPlugin = createChatChannelPlugin({
         "",
         "### Microsoft Teams (msteams-graph)",
         "- Native channel `msteams-graph` delivers formatted HTML (headings, tables, code, links) to Teams.",
+        "- For investigations, lead with the finding and affected scope. Use short headings, group evidence under each incident, and finish with numbered actions.",
+        "- Separate confirmed causes from hypotheses. Keep identifiers and timestamps in plain text, quote decisive evidence once, and use fenced code for commands or multiline logs.",
         "- For scheduled `cron` jobs targeting the Teams group chat, use `delivery: { mode: \"announce\", channel: \"msteams-graph\", to: \"chat:<teams-chat-id>\" }`.",
         "- For downloadable files, save them with `artifact_write` and include the returned artifact URLs in your reply.",
       ],

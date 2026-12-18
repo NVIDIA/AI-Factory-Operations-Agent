@@ -58,7 +58,85 @@ test("renders escaped Markdown headings, lists, code, links, and tables into Gra
   const longMd = Array.from({ length: 40 }, (_, i) => `- item ${i} ${"x".repeat(80)}`).join("\n");
   const chunked = renderMarkdownToTeamsHtmlParts(longMd, 800);
   assert.ok(chunked.length > 1);
-  for (const part of chunked) assert.ok(Buffer.byteLength(part, "utf8") <= 800);
+  for (const part of chunked) {
+    assert.ok(Buffer.byteLength(part, "utf8") <= 800);
+    assert.match(part, /^<ul><li>.*<\/li><\/ul>$/);
+  }
+});
+
+test("groups UTC incident headings and keeps multi-level evidence literal and escaped", () => {
+  const [html] = renderMarkdownToTeamsHtmlParts([
+    "Incident timeline",
+    "- `2026-02-01T12:00:00Z` to `2026-02-01T12:05:00Z`",
+    "",
+    "  - Affected pods:",
+    "    - `ns/worker-1`",
+    "    - `ns/worker-2`",
+    '  - Supporting line: `2026-02-01T12:03:00Z <err> "A&B" **literal**`',
+    "  - Confirmed cause: missing image",
+    "",
+    "- `2026-02-02T01:00:00Z` onward",
+    "  - Status: undetermined",
+  ].join("\n"));
+  assert.match(html, /<h3>Incident timeline<\/h3>/);
+  assert.match(html, /<p><strong>2026-02-01 · 12:00:00 – 12:05:00 UTC<\/strong><\/p>/);
+  assert.ok(html.includes("<li><strong>Affected pods:</strong><ul><li>ns/worker-1</li><li>ns/worker-2</li></ul></li>"));
+  assert.ok(html.includes("<strong>Supporting line:</strong> 2026-02-01T12:03:00Z &lt;err&gt; &quot;A&amp;B&quot; **literal**"));
+  assert.ok(html.includes("<strong>Confirmed cause:</strong> missing image"));
+  assert.ok(html.includes("<strong>2026-02-02 · 01:00:00 UTC onward</strong>"));
+  assert.ok(html.includes("<strong>Status:</strong> undetermined"));
+  assert.doesNotMatch(html, /<code>|<err>/);
+});
+
+test("retains mixed list types, ordinary inline code, commands and timestamps outside headings", () => {
+  const [html] = renderMarkdownToTeamsHtmlParts([
+    "Run `tool status` before continuing.",
+    "1. Check nodes",
+    "   - `node-a`",
+    "   - `node-b`",
+    "2. Review events",
+    "\t- `2026-03-15T13:15:00Z`",
+    "",
+    "```sh",
+    "tool logs --limit 10 > out",
+    "```",
+    "",
+    "- Use `tool help`.",
+  ].join("\n"));
+  assert.match(html, /Run <code>tool status<\/code>/);
+  assert.ok(html.includes("<ol><li><strong>Check nodes</strong><ul><li>node-a</li><li>node-b</li></ul></li>"));
+  assert.ok(html.includes("<li><strong>Review events</strong><ul><li>2026-03-15T13:15:00Z</li></ul></li></ol>"));
+  assert.ok(html.includes("<pre><code>tool logs --limit 10 &gt; out</code></pre>"));
+  assert.ok(html.includes("Use <code>tool help</code>."));
+});
+
+test("splits long lists between complete incidents and retains numbering across messages", () => {
+  const md = Array.from({ length: 12 }, (_, i) => `${i + 1}. Inspect\n  - café-${i}`).join("\n");
+  const parts = renderMarkdownToTeamsHtmlParts(md, 165);
+  assert.ok(parts.length > 1);
+  let count = 0;
+  for (const part of parts) {
+    assert.ok(Buffer.byteLength(part, "utf8") <= 165);
+    assert.ok(part.startsWith(count ? `<ol start="${count + 1}">` : "<ol>"));
+    assert.ok(part.endsWith("</ol>"));
+    count += (part.match(/<\/ul><\/li>/g) || []).length;
+  }
+  assert.equal(count, 12);
+});
+
+test("continues large incidents between child lists without cutting a log or an HTML tag", () => {
+  const children = Array.from({ length: 10 }, (_, i) => `    - node-${i} received <alert> ✅`);
+  const md = ["- 2026-02-01T12:00:00Z", "  - Nodes", ...children].join("\n");
+  const parts = renderMarkdownToTeamsHtmlParts(md, 130);
+  assert.ok(parts.length > 1);
+  for (const part of parts) {
+    assert.ok(Buffer.byteLength(part, "utf8") <= 130);
+    assert.match(part, /^(<p>|<ul>)/);
+    assert.match(part, /(<\/p>|<\/ul>)$/);
+  }
+  const combined = parts.join("");
+  assert.equal((combined.match(/received &lt;alert&gt; ✅/g) || []).length, children.length);
+  assert.equal((combined.match(/<strong>Nodes<\/strong>/g) || []).length, 1);
 });
 
 test("extracts verified group mentions, quoted bot replies, and rewrites configured URLs", () => {

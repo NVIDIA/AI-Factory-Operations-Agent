@@ -39,11 +39,13 @@ export function normalizeRewrittenUrls(text: string, fromPrefixes: string[], toO
   return out;
 }
 
-function renderInline(line: string): string {
+function renderInline(line: string, plainLiterals = false): string {
   const tokens: string[] = [];
   const hold = (h: string) => `\u0000${tokens.push(h) - 1}\u0000`;
   let s = line.replace(/\u0000/g, "\ufffd");
-  s = s.replace(/`([^`\n]+)`/g, (_, code: string) => hold(`<code>${escapeHtml(code)}</code>`));
+  s = s.replace(/`([^`\n]+)`/g, (_, code: string) =>
+    hold(plainLiterals ? escapeHtml(code) : `<code>${escapeHtml(code)}</code>`),
+  );
   s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label: string, href: string) => {
     try {
       const u = new URL(href);
@@ -69,10 +71,104 @@ function isTableSeparator(line: string): boolean {
   return /^\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/.test(t);
 }
 
+type ListItem = {
+  indent: number;
+  ordinal?: string;
+  text: string;
+  children: ListItem[];
+};
+
+const listMarker = /^([ \t]*)(?:[-*•]|(\d+)\.)\s+(.+)$/;
+
+// A timestamp on its own above the evidence is an incident heading. Only
+// reformat explicit UTC headings. Timestamps inside the evidence stay literal.
+function timelineHeading(text: string): string | undefined {
+  const match = text.match(
+    /^`?(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})Z`?(?: to `?(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})Z`?|( onward))?$/,
+  );
+  if (!match) return;
+  const [, date, time, endDate, endTime, onward] = match;
+  const end = endDate ? ` – ${endDate === date ? "" : endDate + " "}${endTime}` : "";
+  return `${date} · ${time}${end} UTC${onward || ""}`;
+}
+
+function readList(lines: string[], start: number) {
+  const roots: ListItem[] = [];
+  const stack: ListItem[] = [];
+  let next = start;
+  while (next < lines.length) {
+    // Blank lines can separate the parent from its nested evidence.
+    if (!lines[next].trim() && /^[ \t]/.test(lines[next + 1] ?? "") && listMarker.test(lines[next + 1])) {
+      next++;
+      continue;
+    }
+    const match = lines[next].match(listMarker);
+    if (!match) break;
+    const [, space, ordinal, text] = match;
+    const indent = space.replace(/\t/g, "    ").length;
+    while (stack.length && stack[stack.length - 1].indent >= indent) stack.pop();
+    const item: ListItem = { indent, ordinal, text, children: [] };
+    (stack.at(-1)?.children ?? roots).push(item);
+    // Limit recursion on malformed, ever more deeply indented input.
+    if (stack.length < 24) stack.push(item);
+    next++;
+  }
+  return { roots, next };
+}
+
+function renderList(items: ListItem[], maxBytes: number, report: boolean): string[] {
+  const blocks: string[] = [];
+  let tag = "";
+  let open = "";
+  let body = "";
+  const flush = () => {
+    if (body) blocks.push(`${open}${body}</${tag}>`);
+    body = "";
+  };
+  for (const { text, children, ordinal } of items) {
+    const nested = children.length ? renderList(children, maxBytes, report) : [];
+    const timestamp = !ordinal && children.length && timelineHeading(text);
+    if (timestamp) {
+      flush();
+      const heading = `<p><strong>${timestamp}</strong></p>`;
+      const incident = heading + nested.join("");
+      if (Buffer.byteLength(incident) <= maxBytes) blocks.push(incident);
+      else blocks.push(heading, ...nested);
+      continue;
+    }
+
+    let label = renderInline(text, report);
+    if (report && children.length && text.length <= 60 && !text.startsWith("**")) {
+      label = `<strong>${label}</strong>`;
+    } else if (report) {
+      label = label.replace(/^([A-Za-z][A-Za-z -]{1,45}:)(?=\s)/, "<strong>$1</strong>");
+    }
+    const row = `<li>${label}${nested.join("")}</li>`;
+    const kind = ordinal ? "ol" : "ul";
+    // Keep a parent with its children, and close lists before a Graph part boundary.
+    if (tag !== kind || Buffer.byteLength(open + body + row + `</${kind}>`) > maxBytes) flush();
+    if (!body) {
+      tag = kind;
+      open = ordinal && ordinal !== "1" ? `<ol start="${ordinal}">` : `<${kind}>`;
+    }
+    if (nested.length && Buffer.byteLength(open + row + `</${tag}>`) > maxBytes) {
+      // When an entire branch exceeds one message, continue at complete child lists.
+      body = `<li>${label}</li>`;
+      flush();
+      blocks.push(...nested);
+    } else {
+      body += row;
+    }
+  }
+  flush();
+  return blocks;
+}
+
 export function renderMarkdownToTeamsHtmlParts(markdown: string, maxBytes = 18000): string[] {
   const lines = String(markdown || "").split(/\r?\n/);
   const blocks: string[] = [];
   let i = 0;
+  let timeline = false;
 
   while (i < lines.length) {
     const line = lines[i];
@@ -146,25 +242,21 @@ export function renderMarkdownToTeamsHtmlParts(markdown: string, maxBytes = 1800
       continue;
     }
 
-    // Bullet list
-    if (/^\s*[-*•]\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
-        items.push(`<li>${renderInline(lines[i].replace(/^\s*[-*•]\s+/, ""))}</li>`);
-        i++;
-      }
-      blocks.push(`<ul>${items.join("")}</ul>`);
+    if (listMarker.test(line)) {
+      const { roots, next } = readList(lines, i);
+      // Teams boxes every <code> span. Keep identifiers literal but unboxed
+      // in structured reports. Commands in prose and fenced code keep their style.
+      timeline ||= roots.some((r) => !r.ordinal && r.children.length && timelineHeading(r.text));
+      const report = timeline || roots.some((r) => r.children.length > 0);
+      blocks.push(...renderList(roots, maxBytes, report));
+      i = next;
       continue;
     }
 
-    // Numbered list
-    if (/^\s*\d+\.\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
-        items.push(`<li>${renderInline(lines[i].replace(/^\s*\d+\.\s+/, ""))}</li>`);
-        i++;
-      }
-      blocks.push(`<ol>${items.join("")}</ol>`);
+    // Agents sometimes emit a short section title without a Markdown hash.
+    if (/^[A-Z][A-Za-z0-9 /&-]{1,55}:?$/.test(trimmed) && listMarker.test(lines[i + 1] ?? "")) {
+      blocks.push(`<h3>${escapeHtml(trimmed)}</h3>`);
+      i++;
       continue;
     }
 
@@ -178,8 +270,7 @@ export function renderMarkdownToTeamsHtmlParts(markdown: string, maxBytes = 1800
       !/^#{1,4}\s+/.test(lines[i]) &&
       !/^【[^】]{1,40}】$/.test(lines[i].trim()) &&
       !/^>\s?/.test(lines[i].trim()) &&
-      !/^\s*[-*•]\s+/.test(lines[i]) &&
-      !/^\s*\d+\.\s+/.test(lines[i]) &&
+      !listMarker.test(lines[i]) &&
       !/^-{3,}$/.test(lines[i].trim()) &&
       !(lines[i].includes("|") && i + 1 < lines.length && isTableSeparator(lines[i + 1]))
     ) {
