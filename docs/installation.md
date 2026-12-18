@@ -417,6 +417,8 @@ openclaw:
         allowQuotedReplies: true
 ```
 
+With `allowQuotedReplies: true`, an allowlisted group member can reply to a verified MOSAIC response with or without an @mention. To revisit your own earlier question, quote it and @mention MOSAIC. The plugin uses the original message from the same chat after verifying its author. Only the new message is parsed for commands. If the original is unavailable, paste the full question into a new mention.
+
 ### Access Modes
 
 Enable guarded write operations with the Edit module:

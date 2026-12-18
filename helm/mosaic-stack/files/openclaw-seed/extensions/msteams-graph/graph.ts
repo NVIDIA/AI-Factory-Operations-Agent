@@ -316,7 +316,7 @@ export function extractGroupMentionInput(message: GraphMessage, senderId: string
   return cleaned || null;
 }
 
-export function extractQuotedBotMessageIds(message: GraphMessage, senderId: string): string[] {
+export function extractQuotedMessageIds(message: GraphMessage, senderId: string): string[] {
   const { body, attachments } = message;
   if (body?.contentType !== "html" || typeof body.content !== "string" || !Array.isArray(attachments)) return [];
   const tags = body.content.matchAll(/<attachment\s+id\s*=\s*(?:"([^"]+)"|'([^']+)')\s*(?:\/>|>\s*<\/attachment\s*>)/gi);
@@ -335,4 +335,52 @@ export function extractQuotedBotMessageIds(message: GraphMessage, senderId: stri
     }
   }
   return out;
+}
+
+// Authenticate the sender and check group membership in the poller before resolving references.
+// A mention addresses the bot. A quote supplies context independently of that routing decision.
+export async function resolveGroupInput(
+  message: GraphMessage,
+  account: { senderId: string; chatId: string; allowQuotedReplies: boolean },
+  sentMessageIds: Record<string, string>,
+  loadMessage: (id: string) => Promise<GraphMessage>,
+): Promise<{ inputText: string; quotedContext: string } | null> {
+  if (message.chatId && message.chatId !== account.chatId) return null;
+  const mention = extractGroupMentionInput(message, account.senderId);
+  const userId = message.from?.user?.id;
+  const canQuote = account.allowQuotedReplies && userId;
+  const replyId = canQuote
+    ? extractQuotedMessageIds(message, account.senderId).find((id) => Object.hasOwn(sentMessageIds, id))
+    : undefined;
+  // Only a verified prior bot reply can substitute for an explicit mention.
+  const inputText = mention || (replyId && plainTextFromGraphBody(message.body));
+  if (!inputText) return null;
+  const current = { inputText, quotedContext: "" };
+  if (!userId || !account.allowQuotedReplies || inputText.startsWith("/")) return current;
+  if (replyId) {
+    current.quotedContext = `[Quoted previous MOSAIC reply ${replyId}]: ${sentMessageIds[replyId]}\n\n`;
+    return current;
+  }
+
+  // A human may reference their own question with an explicit mention. Graph's
+  // messagePreview is truncated and is not authoritative. Resolve one hop only.
+  const [id] = extractQuotedMessageIds(message, userId);
+  if (!id || !/^\d+$/.test(id) || id === message.id) return current;
+  const original = await loadMessage(id).catch(() => undefined);
+  if (
+    original?.id === id &&
+    original.chatId === account.chatId &&
+    original.from?.user?.id?.toLowerCase() === userId.toLowerCase() &&
+    original.messageType === "message" &&
+    !original.deletedDateTime &&
+    Date.parse(original.createdDateTime) < Date.parse(message.createdDateTime)
+  ) {
+    const question = extractGroupMentionInput(original, account.senderId) || plainTextFromGraphBody(original.body);
+    if (question) {
+      current.quotedContext = `[Earlier message quoted by the current user]\n${JSON.stringify(question)}\n\n[Current request]\n`;
+      return current;
+    }
+  }
+  current.quotedContext = "[Quoted message unavailable. Ask for the original text if needed.]\n\n";
+  return current;
 }

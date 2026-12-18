@@ -10,11 +10,11 @@ import {
   renderMarkdownToTeamsHtmlParts,
 } from "./format.ts";
 import {
-  extractGroupMentionInput,
-  extractQuotedBotMessageIds,
   GraphClient,
+  type GraphMessage,
   type GraphMentionTarget,
   GUID_RE,
+  resolveGroupInput,
   TEAMS_CHAT_ID_RE,
 } from "./graph.ts";
 
@@ -294,20 +294,14 @@ async function runGraphPoller(ctx: {
           } else if (!account.allowedUserIds.includes(userId) || !memberIds.has(userId)) {
             continue;
           }
-          const mentionText = extractGroupMentionInput(msg, account.senderId);
-          if (mentionText) {
-            inputText = mentionText;
-          } else if (!isAppSender && account.allowQuotedReplies) {
-            const quotedIds = extractQuotedBotMessageIds(msg, account.senderId);
-            const matchedId = quotedIds.find((qid) => qid in state.sentMessageIds);
-            if (matchedId) {
-              const rawReply = plainTextFromGraphBody(msg.body);
-              if (rawReply) {
-                inputText = rawReply;
-                quotedContext = `[Quoted previous MOSAIC reply ${matchedId}]: ${state.sentMessageIds[matchedId]}\n\n`;
-              }
-            }
-          }
+          const resolved = await resolveGroupInput(msg, account, state.sentMessageIds, async (id) => {
+            const recent = messages.find((candidate) => candidate.id === id);
+            return recent ?? client.request<GraphMessage>(
+              `/v1.0/chats/${encodeURIComponent(account.chatId)}/messages/${encodeURIComponent(id)}`,
+            );
+          });
+          if (!resolved) continue;
+          ({ inputText, quotedContext } = resolved);
         } else {
           if (fromId !== account.recipientId?.toLowerCase()) continue;
           inputText = plainTextFromGraphBody(msg.body) || null;

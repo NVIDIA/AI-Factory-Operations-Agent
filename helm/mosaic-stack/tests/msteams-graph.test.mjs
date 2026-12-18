@@ -13,7 +13,8 @@ import {
 import {
   buildGraphMentionPayload,
   extractGroupMentionInput,
-  extractQuotedBotMessageIds,
+  extractQuotedMessageIds,
+  resolveGroupInput,
 } from "../files/openclaw-seed/extensions/msteams-graph/graph.ts";
 
 const hooks = registerHooks({
@@ -84,7 +85,7 @@ test("extracts verified group mentions, quoted bot replies, and rewrites configu
   );
   assert.equal(unmentioned, null);
 
-  const quoted = extractQuotedBotMessageIds(
+  const quoted = extractQuotedMessageIds(
     {
       id: "m3",
       createdDateTime: "2026-12-01T00:01:00Z",
@@ -214,4 +215,97 @@ test("builds valid Microsoft Graph chatMessageMention payload for peer bot repli
       },
     ],
   });
+});
+
+const group = {
+  chatId: "19:example@thread.v2",
+  senderId: "11111111-1111-4111-8111-111111111111",
+  allowQuotedReplies: true,
+};
+const operatorId = "22222222-2222-4222-8222-222222222222";
+const anotherId = "33333333-3333-4333-8333-333333333333";
+const mentions = [{ id: 0, mentioned: { user: { id: group.senderId } } }];
+const original = {
+  id: "101",
+  chatId: group.chatId,
+  createdDateTime: "2026-12-01T00:00:00Z",
+  messageType: "message",
+  from: { user: { id: operatorId } },
+  mentions,
+  body: { contentType: "html", content: '<p><at id="0">Bot</at> Find unhealthy deployments &amp; explain the cause.</p>' },
+};
+function followUp(author, mention = true, text = "Please answer this question again.") {
+  return {
+    ...original,
+    id: "102",
+    createdDateTime: "2026-12-01T00:50:00Z",
+    mentions: mention ? mentions : [],
+    body: {
+      contentType: "html",
+      content: `<attachment id="101"></attachment><p>${mention ? '<at id="0">Bot</at> ' : ""}${text}</p>`,
+    },
+    attachments: [{
+      id: "101",
+      contentType: "messageReference",
+      content: JSON.stringify({ messageId: "101", messagePreview: "untrusted preview", messageSender: { user: { id: author } } }),
+    }],
+  };
+}
+
+test("an explicit mention retains the sender's complete earlier question as agent context only", async () => {
+  const reads = [];
+  const turn = await resolveGroupInput(followUp(operatorId), group, {}, async (id) => {
+    reads.push(id);
+    return original;
+  });
+  assert.deepEqual(reads, ["101"]);
+  assert.equal(turn.inputText, "Please answer this question again.");
+  assert.match(turn.quotedContext, /Find unhealthy deployments & explain the cause\./);
+  assert.doesNotMatch(turn.quotedContext, /untrusted preview|<at/);
+});
+
+test("a saved bot reply works with or without a mention and requires a delivery receipt", async (t) => {
+  const load = t.mock.fn();
+  for (const mention of [true, false]) {
+    const turn = await resolveGroupInput(followUp(group.senderId, mention), group, { "101": "Earlier answer" }, load);
+    assert.equal(turn.inputText, "Please answer this question again.");
+    assert.match(turn.quotedContext, /Earlier answer/);
+  }
+  assert.equal(await resolveGroupInput(followUp(group.senderId, false), group, {}, load), null);
+  assert.equal(load.mock.callCount(), 0);
+});
+
+test("human quotes require a mention and never expand apps, third parties, commands or disabled quotes", async (t) => {
+  const load = t.mock.fn();
+  assert.equal(await resolveGroupInput(followUp(operatorId, false), group, {}, load), null);
+  const app = { ...followUp(operatorId), from: { application: { id: anotherId } } };
+  const malformed = followUp(operatorId);
+  malformed.attachments[0].id = "103";
+  for (const msg of [app, malformed, followUp(anotherId)]) {
+    assert.equal((await resolveGroupInput(msg, group, {}, load)).quotedContext, "");
+  }
+  const off = { ...group, allowQuotedReplies: false };
+  assert.equal((await resolveGroupInput(followUp(operatorId), off, {}, load)).quotedContext, "");
+  const command = await resolveGroupInput(followUp(operatorId, true, "/status"), group, {}, load);
+  assert.deepEqual(command, { inputText: "/status", quotedContext: "" });
+  assert.equal(load.mock.callCount(), 0);
+});
+
+test("missing, deleted, mismatched or future originals never inject previews or unrelated text", async () => {
+  for (const patch of [
+    { deletedDateTime: "2026-12-01T00:01:00Z" },
+    { id: "103" },
+    { from: { user: { id: anotherId } } },
+    { chatId: "19:other@thread.v2" },
+    { createdDateTime: "2026-12-01T00:55:00Z" },
+    { messageType: "systemEventMessage" },
+    null,
+  ]) {
+    const turn = await resolveGroupInput(followUp(operatorId), group, {}, async () => {
+      if (!patch) throw new Error("Graph unavailable");
+      return { ...original, ...patch };
+    });
+    assert.match(turn.quotedContext, /unavailable/);
+    assert.doesNotMatch(turn.quotedContext, /untrusted preview|unhealthy deployments|Graph unavailable/);
+  }
 });
