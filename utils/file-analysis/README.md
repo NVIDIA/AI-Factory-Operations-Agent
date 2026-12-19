@@ -1,23 +1,12 @@
+---
+orphan: true
+---
+
 # Optional diagnostic file adapter
 
 This adapter runs the [LogParserSkill scripts at a fixed revision](https://github.com/congliangx/LogParserSkill/tree/6f4f86d1d3670ce67d519128ae22ebb6174abcd5) against a private, temporary directory. Its results are baseline reports and line-level leads for a human reviewer. It makes no model or cluster API calls.
 
-```mermaid
-flowchart LR
-    U[Authenticated client] -->|atomic enqueue| Q[(Pod-local job directory)]
-    Q --> P[Bounded input validation]
-    P -->|bug report| C[Compute reports]
-    P -->|NVOS dump| S[Fabric reports]
-    P -->|Kubernetes, DCGM, text| E[Line evidence]
-    C --> G{One shared chassis and explicit clock offset?}
-    S --> G
-    G -->|yes| T[Time correlation, plus or minus 120 s]
-    G -->|no| N[Explain skipped correlation]
-    T --> R[Reports and evidence JSON]
-    N --> R
-    E --> R
-    R -->|authorized reads only| U
-```
+![Offline diagnostics and authorization flow](flow.svg)
 
 ## Build the worker
 
@@ -53,14 +42,15 @@ The sample compute Xid occurs at 16:02:11 and a switch port goes down at 16:02:1
 
 ## Deployment contract
 
-The chart defaults to `modules.fileAnalysis.enabled=false`. This repository ships the worker and queue contract. A client image must implement authenticated uploads, authorization of reads and deletions, and safe attachment downloads. **Enabling the chart option alone does not add controls to an arbitrary UI image.** Set `mosaicUi.image` to a compatible build and choose a worker image available on the target cluster. Only one UI replica is supported because files stay in an emptyDir.
+The chart defaults to `modules.ui.fileAnalysis.enabled=false`. This advanced UI setting is for compatible clients with a local queue. The standard installation builder leaves it off. A client image must implement authenticated uploads, authorization of reads and deletions, and safe attachment downloads. **Enabling the chart option alone does not add controls to an arbitrary UI image.** Set `mosaicUi.image` to a compatible build and choose a worker image available on the target cluster. Only one UI replica is supported because files stay in an emptyDir.
 
 ```yaml
 modules:
-  fileAnalysis:
-    enabled: true
-    image: registry.example.org/operations/file-analysis:1
-    imagePullPolicy: IfNotPresent
+  ui:
+    fileAnalysis:
+      enabled: true
+      image: registry.example.org/operations/file-analysis:1
+      imagePullPolicy: IfNotPresent
 ```
 
 For example, from the repository root with chart dependencies installed, render and test the option as follows.
@@ -68,8 +58,8 @@ For example, from the repository root with chart dependencies installed, render 
 ```sh
 helm lint helm/mosaic-stack
 helm template mosaic helm/mosaic-stack --show-only templates/mosaic-ui.yaml \
-  --set modules.fileAnalysis.enabled=true \
-  --set modules.fileAnalysis.image=registry.example.org/operations/file-analysis:1
+  --set modules.ui.fileAnalysis.enabled=true \
+  --set modules.ui.fileAnalysis.image=registry.example.org/operations/file-analysis:1
 node --test helm/mosaic-stack/tests/file-analysis.test.mjs
 ```
 

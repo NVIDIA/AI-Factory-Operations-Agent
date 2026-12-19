@@ -4,9 +4,12 @@
 import gzip
 import io
 import json
+import os
+import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -119,7 +122,6 @@ class Contract(unittest.TestCase):
                     unpack(d / "file", case, "test", [])
 
     def test_worker_network_guard(self):
-        import subprocess
 
         code = "import socket,sys; sys.path.insert(0,'worker'); from offline import block_network;block_network()\ntry:socket.socket()\nexcept PermissionError:sys.exit(0)\nsys.exit(3)"
         self.assertEqual(subprocess.run([sys.executable, "-Bc", code]).returncode, 0)
@@ -142,6 +144,57 @@ class Contract(unittest.TestCase):
     def test_expanded_cap(self):
         with self.assertRaises(ValueError):
             copy_bound(io.BytesIO(b"x" * 20), io.BytesIO(), 10)
+
+
+class Queue(unittest.TestCase):
+    def test_lifecycle(self):
+        with tempfile.TemporaryDirectory(dir="/work") as tmp:
+            root = Path(tmp)
+            folder = root / ("a" * 32)
+            folder.mkdir()
+            samples = root / "samples"
+            examples(samples)
+            names = []
+            for i, src in enumerate(sorted(samples.iterdir())):
+                names.append(src.name)
+                src.rename(folder / f"file-{i}")
+            (folder / "input.json").write_text(
+                json.dumps(dict(names=names, mode="baseline", offset=0, window=[]))
+            )
+            (folder / "pending").touch()
+            env = dict(
+                os.environ,
+                MOSAIC_FILE_ANALYSIS_ENABLED="true",
+                MOSAIC_FILE_ROOT=str(root),
+            )
+            child = subprocess.Popen([sys.executable, "-B", "worker.py"], env=env)
+            try:
+                for _ in range(300):
+                    self.assertIsNone(child.poll())
+                    status = folder / "status.json"
+                    if (
+                        status.exists()
+                        and json.loads(status.read_text())["state"]
+                        in ("error", "ready")
+                        and not (folder / "active").exists()
+                    ):
+                        break
+                    time.sleep(0.1)
+                self.assertTrue((root / "worker.ready").exists())
+                result = json.loads(status.read_text())
+                self.assertEqual(result["state"], "ready")
+                self.assertEqual(result["matches"]["switch"], 1)
+                self.assertEqual(len(result["reports"]), 4)
+                self.assertFalse(list(folder.glob("file-*")))
+                (folder / "cancel").touch()
+                for _ in range(50):
+                    if not folder.exists():
+                        break
+                    time.sleep(0.1)
+                self.assertFalse(folder.exists())
+            finally:
+                child.terminate()
+                child.wait(timeout=5)
 
 
 if __name__ == "__main__":

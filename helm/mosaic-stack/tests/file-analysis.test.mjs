@@ -7,8 +7,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const chart = fileURLToPath(new URL("..", import.meta.url));
-const enable = "modules.fileAnalysis.enabled=true";
-const image = "modules.fileAnalysis.image=example.invalid/parser:1";
+const enable = "modules.ui.fileAnalysis.enabled=true";
+const image = "modules.ui.fileAnalysis.image=example.invalid/parser:1";
 
 function render(...values) {
   return spawnSync("helm", [

@@ -40,6 +40,11 @@ agentSandbox:
 modules:
   ui:
     enabled: true
+    # Requires a compatible UI image. See utils/file-analysis/README.md.
+    fileAnalysis:
+      enabled: false
+      image: ""
+      imagePullPolicy: IfNotPresent
   execution:
     enabled: true
   kubernetes:
@@ -74,11 +79,6 @@ modules:
       chatApiKey: EMPTY
   terminal:
     enabled: false
-  # Requires a compatible UI image. See utils/file-analysis/README.md.
-  fileAnalysis:
-    enabled: false
-    image: ""
-    imagePullPolicy: IfNotPresent
   webSearch:
     # DuckDuckGo needs no key; set false for air-gapped installs.
     enabled: true

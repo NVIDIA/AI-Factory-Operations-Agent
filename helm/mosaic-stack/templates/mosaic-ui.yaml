@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
 {{- if and .Values.modules.ui.enabled .Values.mosaicUi.enabled }}
-{{- $analysis := default dict .Values.modules.fileAnalysis }}
+{{- $analysis := default dict .Values.modules.ui.fileAnalysis }}
 {{- if and $analysis.enabled (ne (int .Values.mosaicUi.replicaCount) 1) }}
-{{- fail "modules.fileAnalysis requires one UI replica for the pod-local queue" }}
+{{- fail "modules.ui.fileAnalysis requires one UI replica for the pod-local queue" }}
 {{- end }}
 {{- $observability := default dict .Values.observability }}
 {{- $uiAuth := .Values.mosaicUi.auth | default dict }}
@@ -189,7 +189,7 @@ spec:
             {{- end }}
         {{- if $analysis.enabled }}
         - name: file-analysis
-          image: {{ required "modules.fileAnalysis.image is required when enabled" $analysis.image | quote }}
+          image: {{ required "modules.ui.fileAnalysis.image is required when enabled" $analysis.image | quote }}
           imagePullPolicy: {{ $analysis.imagePullPolicy | default "IfNotPresent" }}
           env:
             - name: MOSAIC_FILE_ANALYSIS_ENABLED
