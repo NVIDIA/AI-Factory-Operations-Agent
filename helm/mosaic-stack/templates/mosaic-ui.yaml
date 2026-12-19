@@ -2,6 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
 {{- if and .Values.modules.ui.enabled .Values.mosaicUi.enabled }}
+{{- $analysis := default dict .Values.modules.ui.fileAnalysis }}
+{{- if and $analysis.enabled (ne (int .Values.mosaicUi.replicaCount) 1) }}
+{{- fail "modules.ui.fileAnalysis requires one UI replica for the pod-local queue" }}
+{{- end }}
 {{- $observability := default dict .Values.observability }}
 {{- $uiAuth := .Values.mosaicUi.auth | default dict }}
 {{- $uiAuthSecret := $uiAuth.existingSecret | default ($uiAuth.name | default "mosaic-ui-auth") }}
@@ -74,6 +78,10 @@ spec:
                   key: machineToken
             - name: NEXT_PUBLIC_MOSAIC_DEPLOYMENT_VERSION
               value: {{ .Values.mosaicUi.deploymentVersion | quote }}
+            {{- if $analysis.enabled }}
+            - name: MOSAIC_FILE_ANALYSIS_ENABLED
+              value: "true"
+            {{- end }}
             - name: MOSAIC_TERMINAL_ENABLED
               value: {{ .Values.modules.terminal.enabled | quote }}
             - name: MOSAIC_EDIT_ENABLED
@@ -175,7 +183,60 @@ spec:
             - name: research-corpus
               mountPath: {{ .Values.researchAgent.iraop.config.CORPUS_DIR }}
             {{- end }}
+            {{- if $analysis.enabled }}
+            - name: analysis-queue
+              mountPath: /var/run/mosaic-analysis
+            {{- end }}
+        {{- if $analysis.enabled }}
+        - name: file-analysis
+          image: {{ required "modules.ui.fileAnalysis.image is required when enabled" $analysis.image | quote }}
+          imagePullPolicy: {{ $analysis.imagePullPolicy | default "IfNotPresent" }}
+          env:
+            - name: MOSAIC_FILE_ANALYSIS_ENABLED
+              value: "true"
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+              ephemeral-storage: 128Mi
+            limits:
+              cpu: "2"
+              memory: 1Gi
+              ephemeral-storage: 3Gi
+          readinessProbe:
+            exec:
+              command:
+                - python
+                - -B
+                - -c
+                - "import os,sys,time; sys.exit(time.time()-os.stat('/var/run/mosaic-analysis/worker.ready').st_mtime >= 15)"
+            periodSeconds: 5
+            timeoutSeconds: 3
+          volumeMounts:
+            - name: analysis-queue
+              mountPath: /var/run/mosaic-analysis
+            - name: analysis-tmp
+              mountPath: /tmp
+        {{- end }}
       volumes:
+        {{- if $analysis.enabled }}
+        - name: analysis-queue
+          emptyDir:
+            sizeLimit: 2Gi
+        - name: analysis-tmp
+          emptyDir:
+            sizeLimit: 128Mi
+        {{- end }}
         - name: audit-log
           persistentVolumeClaim:
             claimName: mosaic-audit-log

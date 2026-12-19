@@ -40,6 +40,11 @@ agentSandbox:
 modules:
   ui:
     enabled: true
+    # Requires a compatible UI image. See utils/file-analysis/README.md.
+    fileAnalysis:
+      enabled: false
+      image: ""
+      imagePullPolicy: IfNotPresent
   execution:
     enabled: true
   kubernetes:
