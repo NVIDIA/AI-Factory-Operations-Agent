@@ -3,6 +3,7 @@
 
 import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 import { registerLokiTools } from "./loki.ts";
+import { targetCounts } from "./targets.ts";
 import { registerGrafanaTools } from "./grafana.ts";
 
 type PrometheusVectorSample = {
@@ -134,7 +135,7 @@ async function query(baseUrl: string, promql: string, time?: string, maxSeries =
     query: promql,
     ...(time ? { time } : {}),
   });
-  return compactResult(payload, maxSeries, 1);
+  return { ...targetCounts(promql, payload), ...compactResult(payload, maxSeries, 1) };
 }
 
 async function queryRange(baseUrl: string, promql: string, rawParams: Record<string, unknown>) {
@@ -221,7 +222,7 @@ export default definePluginEntry({
     registerTool({
       name: "observability_query",
       label: "Metrics Instant Query",
-      description: "Run a read-only instant PromQL or MetricsQL query against the configured metrics service.",
+      description: "Run a read-only instant PromQL or MetricsQL query against the configured metrics service. For scrape target totals, query up and read targetCoverage before the display limit.",
       parameters: {
         type: "object",
         additionalProperties: false,

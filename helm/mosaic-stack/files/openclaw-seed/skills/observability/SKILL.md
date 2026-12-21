@@ -36,6 +36,8 @@ For dashboards, use the datasource UID and type returned by `dashboard_list`.
 VictoriaMetrics may use either `prometheus` or its native
 `victoriametrics-metrics-datasource` Grafana plugin. Preserve the discovered type.
 
+For a count of scrape targets across a data source, run one instant query `up`. Use `targetCoverage` for the full returned vector before display limits, including the evaluation timestamp. Check that up + down + unknown equals series. Only count individual label sets. A single instance may serve multiple jobs. If state is incomplete or no_data, state the gap. Disappeared targets outside the returned vector require a separate inventory. For a narrower scope, use the requested selector and compute counts in PromQL at a common time.
+
 ## Example PromQL
 
 - `avg by (Hostname) (DCGM_FI_DEV_GPU_UTIL)`
