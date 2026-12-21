@@ -183,6 +183,7 @@ spec:
               cp /seed/kubernetes.index.ts /home/node/.openclaw/extensions/kubernetes/index.ts
               cp /seed/kubernetes.policy.ts /home/node/.openclaw/extensions/kubernetes/policy.ts
               cp /seed/kubernetes.runner.ts /home/node/.openclaw/extensions/kubernetes/runner.ts
+              cp /seed/kubernetes.views.ts /home/node/.openclaw/extensions/kubernetes/views.ts
               cp /seed/kubernetes.openclaw.plugin.json /home/node/.openclaw/extensions/kubernetes/openclaw.plugin.json
               cp /seed/kubernetes.package.json /home/node/.openclaw/extensions/kubernetes/package.json
               {{- end }}
