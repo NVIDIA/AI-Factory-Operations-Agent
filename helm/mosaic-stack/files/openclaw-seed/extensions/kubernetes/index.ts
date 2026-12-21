@@ -18,6 +18,7 @@ import {
   type KubernetesClusterConfig,
 } from "./policy.ts";
 import { runKubectl, toolResult } from "./runner.ts";
+import { projectRead, summarize } from "./views.ts";
 
 type KubernetesConfig = {
   command?: string;
@@ -66,9 +67,12 @@ async function executeRequest(
   request: KubectlRequest,
 ) {
   const cluster = resolveCluster(rawParams.cluster, settings.defaultCluster, settings.clusters);
+  const projection = toolName === "run_kubectl" && !request.mutating
+    ? projectRead(request.args, rawParams.view, rawParams.pageToken)
+    : undefined;
   const execute = () => runKubectl(
     settings.command,
-    request.args,
+    projection?.args ?? request.args,
     cluster.kubeconfig,
     settings.timeoutMs,
     settings.maxOutputBytes,
@@ -94,6 +98,13 @@ async function executeRequest(
     previousStatus: attempt.state,
   });
   const execution = attempt.result;
+  if (projection && execution.code === 0) {
+    const page = summarize(projection.view, execution.stdout, [cluster.name, ...request.args], projection.token);
+    return toolResult({
+      cluster: cluster.name, command: ["kubectl", ...projection.args], mutating: false,
+      exitCode: execution.code, stderr: execution.stderr, ...page,
+    });
+  }
   return toolResult({
     cluster: cluster.name,
     command: ["kubectl", ...request.args],
@@ -127,7 +138,8 @@ export default definePluginEntry({
         }
         try {
           if (event.toolName === "run_kubectl") {
-            validateKubectlReadRequest(event.params.args);
+            const read = validateKubectlReadRequest(event.params.args);
+            projectRead(read.args, event.params.view, event.params.pageToken);
             return;
           }
           if (event.toolName !== "run_kubectl_admin") return;
@@ -168,7 +180,7 @@ export default definePluginEntry({
       name: "run_kubectl",
       label: "Kubernetes Agent",
       description:
-        "Run one read-only kubectl operation against a registered cluster. Pass argv without the kubectl prefix. The Kubernetes credential enforces read-only access. Mutations use run_kubectl_admin when edit mode is enabled. Interactive access, Secrets, credential overrides, and shell syntax are rejected.",
+        "Run one read-only kubectl operation against a registered cluster. For replica counts use view=shortfalls with args [\"get\",\"deployments\",\"-A\"]. For live pod failures use view=blockers with [\"get\",\"pods\",\"-A\"], optionally add --field-selector spec.nodeName=NODE. Follow nextPageToken until null. Pass argv without the kubectl prefix. The Kubernetes credential enforces read-only access. Mutations use run_kubectl_admin when edit mode is enabled. Interactive access, Secrets, credential overrides, and shell syntax are rejected.",
       parameters: {
         type: "object",
         additionalProperties: false,
@@ -177,6 +189,14 @@ export default definePluginEntry({
           cluster: {
             type: "string",
             description: "Registered cluster name. Defaults to " + settings.defaultCluster + ".",
+          },
+          view: {
+            type: "string", enum: ["shortfalls", "blockers"],
+            description: "Counts and up to 20 matching rows. Use get deployments for shortfalls or get pods for blockers, optionally -A or -n NS. Omit output flags.",
+          },
+          pageToken: {
+            type: "string",
+            description: "Repeat the same view and args with the prior nextPageToken. Restart if the projection changed.",
           },
           args: {
             type: "array",
