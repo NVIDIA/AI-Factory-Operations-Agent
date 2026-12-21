@@ -14,18 +14,19 @@ import subprocess
 import sys
 import tarfile
 import time
+from dataclasses import asdict
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 
 from baseline import complete
+from budget import MIB, Limits, available, usage
 
 ROOT = Path(os.getenv("MOSAIC_FILE_ROOT", "/var/run/mosaic-analysis"))
 SKILLS = Path("/opt/logparser")
 NV = SKILLS / "analyze-nv-bug-report/scripts"
 SW = SKILLS / "nvos-tech-dump-tools-for-nmx-c/scripts/main.py"
 CORR = SKILLS / "correlation-xid/scripts/correlate.py"
-MIB = 1024 * 1024
-TTL = 3600
+LIMITS = Limits.load()
 RULES = [
     ("Xid", r"\bNVRM:\s*Xid\s*\(PCI:[^)]+\):\s*(\d+)"),
     ("Mount failed", r"\bFailedMount\b|MountVolume.SetUp failed"),
@@ -95,13 +96,19 @@ def index(path, source, rows, dcgm=False):
                     break
 
 
-def unpack(archive, staging, source, rows):
+def unpack(archive, staging, source, rows, space=None):
     # Bounded two-pass expansion. Only write recognized logs and identity files.
     tar = staging / "data.tar"
     with gzip.open(archive, "rb") as src, tar.open("xb") as dst:
-        copy_bound(src, dst, 256 * MIB)
+        outer_limit = LIMITS.maxArchiveMiB * MIB
+        size = copy_bound(
+            src, dst, outer_limit if space is None else min(outer_limit, space)
+        )
     root = staging / "dump-root"
-    remaining = 192 * MIB
+    remaining = LIMITS.maxSelectedMiB * MIB
+    if space is not None:
+        # Both a raw member and a normalized gzip copy can coexist.
+        remaining = min(remaining, (space - size) // 2)
     found = 0
     with tarfile.open(tar, "r:") as tf:
         for i, m in enumerate(tf):
@@ -160,9 +167,11 @@ def unpack(archive, staging, source, rows):
                     shutil.copyfileobj(inp, out)
             else:
                 shutil.copyfile(raw, dest)
+            raw.unlink()
             # NVLSM logs omit the year. Keep the member's original rotation time.
             if 0 < m.mtime < 4102444800:
                 os.utime(dest, (m.mtime, m.mtime))
+    tar.unlink()
     if not found:
         raise ValueError("No supported NVOS logs under log/nmx/nmx-c")
     return root
@@ -171,7 +180,7 @@ def unpack(archive, staging, source, rows):
 def invoke(script, *args):
     proc = subprocess.run(
         [sys.executable, "-B", str(script), *map(str, args)],
-        timeout=150,
+        timeout=LIMITS.parserTimeoutSeconds,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
@@ -184,13 +193,13 @@ def invoke(script, *args):
     return proc.stderr[-2000:]
 
 
-def text_input(f, d, source, rows):
+def text_input(f, d, source, rows, space):
     with f.open("rb") as probe:
         magic = probe.read(2)
     if magic == b"\x1f\x8b":
         target = d / "expanded.log"
         with gzip.open(f, "rb") as fp, target.open("xb") as dest:
-            copy_bound(fp, dest, 128 * MIB)
+            copy_bound(fp, dest, min(LIMITS.maxExpandedMiB * MIB, space))
     else:
         target = f
     with target.open("rb") as fp:
@@ -217,6 +226,8 @@ def text_input(f, d, source, rows):
         if target.parent == d:
             target.rename(nf)
         else:
+            if target.stat().st_size > space:
+                raise ValueError("Analysis workspace limit exceeded")
             shutil.copyfile(target, nf)
         return "GPU", nf
     if "DCGM" in header.upper() or "dcgm" in source.lower():
@@ -246,9 +257,10 @@ def process(case, progress):
     if offset is not None and (type(offset) is not int or abs(offset) > 1440):
         raise ValueError("Invalid clock offset")
     names = job["names"]
-    if not (1 <= len(names) <= 8):
+    if not (1 <= len(names) <= LIMITS.maxFiles):
         raise ValueError("Invalid file count")
-    if sum((case / f"file-{i}").stat().st_size for i in range(len(names))) > 64 * MIB:
+    inputs = sum((case / f"file-{i}").stat().st_size for i in range(len(names)))
+    if inputs > LIMITS.maxUploadMiB * MIB:
         raise ValueError("Upload limit exceeded")
     output = case / "reports"
     output.mkdir(exist_ok=False)
@@ -260,12 +272,20 @@ def process(case, progress):
     reports = []
     commands = []
 
+    def space():
+        left = LIMITS.workMiB * MIB - usage(tmp) - usage(output)
+        if left < 0:
+            raise ValueError("Analysis workspace limit exceeded")
+        return left
+
     def publish(p, kind):
-        if p.stat().st_size > 32 * MIB:
+        if p.stat().st_size > LIMITS.maxReportMiB * MIB:
             notes.append(
                 "Report exceeds the download limit. Narrow the incident window."
             )
             return
+        if p.stat().st_size > space():
+            raise ValueError("Insufficient workspace for report")
         name = f"{len(reports) + 1:02}-{kind}{p.suffix}"
         shutil.copyfile(p, output / name)
         reports.append({"name": name, "bytes": p.stat().st_size})
@@ -284,10 +304,10 @@ def process(case, progress):
             d = tmp / f"input-{i + 1:02}"
             d.mkdir()
             if name.lower().endswith((".tar.gz", ".tgz")):
-                switches.append(unpack(f, d, label_source, rows))
+                switches.append(unpack(f, d, label_source, rows, space()))
                 label = "NVOS"
             else:
-                label, nv = text_input(f, d, label_source, rows)
+                label, nv = text_input(f, d, label_source, rows, space())
                 if nv:
                     gpu.append(nv)
             types.append(label)
@@ -420,10 +440,15 @@ def run_case(case):
 
     try:
         progress("Checking file contents")
+        if available(case.parent, LIMITS) < LIMITS.workMiB * MIB:
+            raise ValueError(
+                "Insufficient disk space for analysis. Free space and retry."
+            )
         result = process(case, progress)
         if not (case / "cancel").exists():
             write_json(case / "status.json", dict(result, state="ready"))
     except (Exception, SystemExit) as e:
+        shutil.rmtree(case / "reports", ignore_errors=True)
         msg = (
             str(e)
             if type(e) is ValueError and not isinstance(e, UnicodeError)
@@ -435,12 +460,26 @@ def run_case(case):
             p.unlink(missing_ok=True)
 
 
+def workspace_usage(job):
+    total = 0
+    for folder in job.iterdir():
+        try:
+            if not folder.is_symlink() and folder.is_dir():
+                total += usage(folder)
+        except FileNotFoundError:
+            # A child can finish and remove its temporary directory between polls.
+            continue
+    return total
+
+
 def heartbeat():
     (ROOT / "worker.ready").touch()
 
 
 def run_queue():
     ROOT.mkdir(exist_ok=True, parents=True)
+    # Clients use the worker's validated contract, including defaults.
+    write_json(ROOT / "limits.json", asdict(LIMITS))
     while True:
         heartbeat()
         for job in sorted(ROOT.iterdir()):
@@ -448,7 +487,7 @@ def run_queue():
                 re.fullmatch(r"\.upload-[0-9a-f-]{36}", job.name)
                 and not job.is_symlink()
             ):
-                if time.time() - job.stat().st_mtime >= TTL:
+                if time.time() - job.stat().st_mtime >= LIMITS.retentionSeconds:
                     shutil.rmtree(job, ignore_errors=True)
                 continue
             if (
@@ -460,7 +499,7 @@ def run_queue():
             try:
                 if (job / "cancel").exists() or time.time() - (
                     job / "input.json"
-                ).stat().st_mtime >= TTL:
+                ).stat().st_mtime >= LIMITS.retentionSeconds:
                     shutil.rmtree(job)
                     continue
                 pending = job / "pending"
@@ -484,9 +523,20 @@ def run_queue():
                     start_new_session=True,
                 )
                 start = time.monotonic()
+                failure = "Analysis exceeded its limits or was interrupted."
                 while child.poll() is None:
                     heartbeat()
-                    if (job / "cancel").exists() or time.monotonic() - start > 360:
+                    stopped = (job / "cancel").exists()
+                    if time.monotonic() - start > LIMITS.jobTimeoutSeconds:
+                        failure = "Analysis timed out."
+                        stopped = True
+                    elif (
+                        available(ROOT, LIMITS) < 0
+                        or workspace_usage(job) > LIMITS.workMiB * MIB
+                    ):
+                        failure = "Analysis stopped to preserve free disk space."
+                        stopped = True
+                    if stopped:
                         try:
                             os.killpg(child.pid, signal.SIGKILL)
                         except ProcessLookupError:
@@ -498,7 +548,7 @@ def run_queue():
                     shutil.rmtree(job)
                     continue
                 if child.returncode != 0:
-                    for sub in job.glob("tmp*"):
+                    for sub in [job / "reports", *job.glob("tmp*")]:
                         if sub.is_dir():
                             shutil.rmtree(sub, ignore_errors=True)
                     for p in job.glob("file-*"):
@@ -507,7 +557,7 @@ def run_queue():
                         job / "status.json",
                         {
                             "state": "error",
-                            "error": "Analysis exceeded its limits or was interrupted.",
+                            "error": failure,
                         },
                     )
                 (job / "active").unlink(missing_ok=True)

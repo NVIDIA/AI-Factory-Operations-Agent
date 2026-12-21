@@ -11,12 +11,14 @@ import tarfile
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "worker"))
 from fixtures import examples
 
-from worker import copy_bound, gate, process, unpack
+from budget import MIB, Limits, available
+from worker import copy_bound, gate, process, unpack, run_case
 
 
 class Contract(unittest.TestCase):
@@ -122,7 +124,6 @@ class Contract(unittest.TestCase):
                     unpack(d / "file", case, "test", [])
 
     def test_worker_network_guard(self):
-
         code = "import socket,sys; sys.path.insert(0,'worker'); from offline import block_network;block_network()\ntry:socket.socket()\nexcept PermissionError:sys.exit(0)\nsys.exit(3)"
         self.assertEqual(subprocess.run([sys.executable, "-Bc", code]).returncode, 0)
 
@@ -146,6 +147,109 @@ class Contract(unittest.TestCase):
             copy_bound(io.BytesIO(b"x" * 20), io.BytesIO(), 10)
 
 
+class Budgets(unittest.TestCase):
+    def test_relationships(self):
+        for values in [
+            {"maxFiles": True},
+            {"maxUploadMiB": "1Gi"},
+            {"maxFiles": 0},
+            {"maxUploadMiB": 1024, "queueMiB": 1024},
+            {"workMiB": 703},
+            {"retentionSeconds": 360},
+            {"parserTimeoutSeconds": 361},
+            {"reserveMiB": 0},
+        ]:
+            with self.subTest(values=values), self.assertRaises(ValueError):
+                Limits(**values)
+        self.assertEqual(Limits(queueMiB=1216).queueMiB, 1216)
+        with patch.dict(os.environ, MOSAIC_FILE_ANALYSIS_LIMITS='{"wrong": 1}'):
+            with self.assertRaises(ValueError):
+                Limits.load()
+
+    def test_backing_filesystem_and_retained_jobs(self):
+        with tempfile.TemporaryDirectory() as folder, patch("budget.os.statvfs") as fs:
+            root = Path(folder)
+            fs.return_value.f_frsize = 4096
+            fs.return_value.f_bavail = (1024 * MIB) // 4096
+            policy = Limits()
+            self.assertEqual(available(root, policy), 896 * MIB)
+            # Raising the declared quota cannot make the real volume larger.
+            job = root / ("a" * 32)
+            job.mkdir()
+            (job / "file-0").write_text("synthetic")
+            run_case(job)
+            self.assertIn(
+                "disk space", json.loads((job / "status.json").read_text())["error"]
+            )
+            self.assertFalse((job / "file-0").exists())
+            fs.return_value.f_bavail *= 100
+            with (job / "report").open("wb") as report:
+                report.truncate(1024 * MIB)
+            self.assertLessEqual(available(root, policy), 896 * MIB)
+
+    def test_custom_input_limits(self):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch(
+                "worker.LIMITS", Limits(maxFiles=1, maxUploadMiB=1, maxExpandedMiB=1)
+            ),
+        ):
+            job = Path(folder)
+            manifest = job / "input.json"
+            manifest.write_text(
+                json.dumps(dict(mode="baseline", names=["a.log", "b.log"]))
+            )
+            with self.assertRaisesRegex(ValueError, "file count"):
+                process(job, lambda _: None)
+            manifest.write_text(json.dumps(dict(mode="baseline", names=["a.log.gz"])))
+            file = job / "file-0"
+            file.write_bytes(b"x" * (MIB + 1))
+            with self.assertRaisesRegex(ValueError, "Upload limit"):
+                process(job, lambda _: None)
+            file.write_bytes(gzip.compress(b"x" * (MIB + 1)))
+            with self.assertRaisesRegex(ValueError, "Expanded file"):
+                process(job, lambda _: None)
+
+    def test_staging_ownership_handoff(self):
+        from budget import usage
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            staging = root / (".upload-" + "a" * 36)
+            staging.mkdir()
+            scan = os.scandir
+
+            def guarded(path):
+                if path != root:
+                    raise PermissionError()
+                return scan(path)
+
+            with patch("budget.os.scandir", side_effect=guarded):
+                self.assertEqual(usage(root), 0)
+                staging.rename(root / ("b" * 32))
+                with self.assertRaises(PermissionError):
+                    usage(root)
+
+    def test_archive_and_selected_budget(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            archive = base / "test.tar.gz"
+            with tarfile.open(archive, "w:gz") as packed:
+                data = b"a" * (MIB + 1)
+                row = tarfile.TarInfo("switch/log/nmx/nmx-c/nvlsm.log")
+                row.size = len(data)
+                packed.addfile(row, io.BytesIO(data))
+            for key, reason in [
+                ("maxArchiveMiB", "Expanded file"),
+                ("maxSelectedMiB", "member too large"),
+            ]:
+                staging = base / key
+                staging.mkdir()
+                with patch("worker.LIMITS", Limits(**{key: 1})):
+                    with self.assertRaisesRegex(ValueError, reason):
+                        unpack(archive, staging, "test", [])
+
+
 class Queue(unittest.TestCase):
     def test_lifecycle(self):
         with tempfile.TemporaryDirectory(dir="/work") as tmp:
@@ -166,6 +270,19 @@ class Queue(unittest.TestCase):
                 os.environ,
                 MOSAIC_FILE_ANALYSIS_ENABLED="true",
                 MOSAIC_FILE_ROOT=str(root),
+                MOSAIC_FILE_ANALYSIS_LIMITS=json.dumps(
+                    {
+                        "maxUploadMiB": 2,
+                        "maxExpandedMiB": 4,
+                        "maxArchiveMiB": 8,
+                        "maxSelectedMiB": 4,
+                        "maxReportMiB": 2,
+                        "workMiB": 32,
+                        "queueMiB": 96,
+                        "reserveMiB": 16,
+                        "retentionSeconds": 560,
+                    }
+                ),
             )
             child = subprocess.Popen([sys.executable, "-B", "worker.py"], env=env)
             try:
@@ -181,6 +298,9 @@ class Queue(unittest.TestCase):
                         break
                     time.sleep(0.1)
                 self.assertTrue((root / "worker.ready").exists())
+                policy = json.loads((root / "limits.json").read_text())
+                self.assertEqual(policy["maxUploadMiB"], 2)
+                self.assertEqual(policy["retentionSeconds"], 560)
                 result = json.loads(status.read_text())
                 self.assertEqual(result["state"], "ready")
                 self.assertEqual(result["matches"]["switch"], 1)

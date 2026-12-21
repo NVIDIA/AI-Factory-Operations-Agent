@@ -45,6 +45,21 @@ modules:
       enabled: false
       image: ""
       imagePullPolicy: IfNotPresent
+      # Positive integers. All MiB values use 1,048,576 bytes.
+      limits:
+        maxFiles: 8  # Files per upload.
+        maxUploadMiB: 64  # Combined bytes as received, including all files.
+        maxExpandedMiB: 128  # Expanded size per gzip text file.
+        maxArchiveMiB: 256  # Expanded tar stream per NVOS archive.
+        maxSelectedMiB: 192  # Selected NVOS member contents per archive.
+        maxReportMiB: 32  # Per downloadable report.
+        parserTimeoutSeconds: 150  # Each parser call.
+        jobTimeoutSeconds: 360  # Entire job once processing starts.
+        retentionSeconds: 3600  # Starts when the upload is enqueued.
+        maxJobs: 24  # Queued, active and retained jobs combined.
+        queueMiB: 2048  # Shared emptyDir quota, including retained jobs.
+        workMiB: 1024  # Combined expansion, intermediate and report space for the active job.
+        reserveMiB: 128  # Space kept free on both the volume and its backing filesystem.
   execution:
     enabled: true
   kubernetes:

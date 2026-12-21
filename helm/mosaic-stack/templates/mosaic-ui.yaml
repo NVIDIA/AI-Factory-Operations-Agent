@@ -194,6 +194,8 @@ spec:
           env:
             - name: MOSAIC_FILE_ANALYSIS_ENABLED
               value: "true"
+            - name: MOSAIC_FILE_ANALYSIS_LIMITS
+              value: {{ include "mosaic-stack.fileAnalysisLimits" $analysis.limits | quote }}
           securityContext:
             runAsNonRoot: true
             runAsUser: 10001
@@ -212,7 +214,7 @@ spec:
             limits:
               cpu: "2"
               memory: 1Gi
-              ephemeral-storage: 3Gi
+              ephemeral-storage: {{ add $analysis.limits.queueMiB 1024 }}Mi
           readinessProbe:
             exec:
               command:
@@ -232,7 +234,7 @@ spec:
         {{- if $analysis.enabled }}
         - name: analysis-queue
           emptyDir:
-            sizeLimit: 2Gi
+            sizeLimit: {{ $analysis.limits.queueMiB }}Mi
         - name: analysis-tmp
           emptyDir:
             sizeLimit: 128Mi
