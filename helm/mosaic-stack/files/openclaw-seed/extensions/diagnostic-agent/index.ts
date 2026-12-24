@@ -197,7 +197,8 @@ function normalizeDutId(value: unknown) {
 function applyDutDefaults(dut: Record<string, unknown>) {
   dut.id = normalizeDutId(dut.id);
   if (!stringParam(dut.baseboard) && typeof dut.id === "string" && /^dgx-\d+$/i.test(dut.id)) {
-    dut.baseboard = DEFAULT_DGX_BASEBOARD;
+    const platform = stringParam(dut.platform).toUpperCase();
+    dut.baseboard = platform === "GB200 NVL" || platform === "GB300 NVL" ? platform : DEFAULT_DGX_BASEBOARD;
   }
 }
 

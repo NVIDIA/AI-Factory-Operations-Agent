@@ -101,6 +101,10 @@ user requests a general collection for a node, omit `event_text`; the tool will
 submit a general hardware-health event. Do not ask for a fault signature unless
 the user indicated that one exists but did not include it.
 
+For GB200 NVL and GB300 NVL hosts, pass the inventory's exact NVDebug board
+name in `dut.baseboard`. For a numbered DGX hostname, the tool also recognizes
+these two board names in `dut.platform` when `dut.baseboard` is missing.
+
 For DGX/HGX B200 hosts, pass `dut.baseboard:
 "Blackwell-HGX-8-GPU"` unless the user or prior tool output gives a more
 specific supported baseboard. This avoids an unclassified full collection.
