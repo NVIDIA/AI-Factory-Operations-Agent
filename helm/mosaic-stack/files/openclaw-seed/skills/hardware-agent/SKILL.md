@@ -133,6 +133,12 @@ new triage. Call `hardware_triage_status` for that id, then call
 `hardware_triage_report` when the status is complete, and summarize the
 existing report.
 
+Large reports arrive in pages. For the same completed triage, pass each
+`next_offset` back as `offset` until `next_offset` is null. Concatenate the
+`report_chunk` strings in order to reconstruct the report JSON. If you cannot
+finish reading the report, disclose which part you reviewed and keep your
+conclusions limited to that evidence.
+
 Tool payload shape:
 
 ```json

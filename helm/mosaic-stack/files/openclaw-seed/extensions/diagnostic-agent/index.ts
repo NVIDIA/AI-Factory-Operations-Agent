@@ -128,6 +128,30 @@ function jsonToolResult(payload: unknown) {
   };
 }
 
+function reportResult(report: unknown, offset: number) {
+  const text = JSON.stringify(report, null, 2);
+  if (offset >= text.length || /[\uDC00-\uDFFF]/.test(text[offset])) {
+    throw new Error("offset is outside the report or splits a Unicode character");
+  }
+  // OpenClaw's standard live tool budget starts at 16,000 UTF-16 code units.
+  // Keep small responses unchanged. A JSON string inside the page envelope can
+  // double in length when quotes, newlines and backslashes are escaped again.
+  const budget = 15_000;
+  if (offset === 0 && text.length <= budget) {
+    return { content: [{ type: "text", text }], details: report };
+  }
+  let end = Math.min(offset + budget / 2, text.length);
+  if (end < text.length && /[\uDC00-\uDFFF]/.test(text[end])) {
+    end--;
+  }
+  return jsonToolResult({
+    offset,
+    next_offset: end === text.length ? null : end,
+    total_chars: text.length,
+    report_chunk: text.slice(offset, end),
+  });
+}
+
 function stringParam(value: unknown) {
   return typeof value === "string" && value.trim() ? value.trim() : "";
 }
@@ -470,13 +494,14 @@ export default definePluginEntry({
     registerTool({
       name: "hardware_triage_report",
       label: "Hardware Triage Report",
-      description: "Fetch the full Hardware Agent report for an existing triage id.",
+      description: "Fetch a Hardware Agent report. For large reports, concatenate report_chunk strings in order, passing next_offset as offset for the same triage until next_offset is null.",
       parameters: {
         type: "object",
         additionalProperties: false,
         required: ["triage_id"],
         properties: {
           triage_id: { type: "string", description: "Hardware triage id returned by hardware_analyze_dut or /api/v1/analyze-dut." },
+          offset: { type: "integer", minimum: 0, description: "Pass next_offset from the previous page. Omit to start." },
         },
       },
       async execute(toolCallId: string, rawParams: Record<string, unknown>) {
@@ -484,12 +509,17 @@ export default definePluginEntry({
         if (!triageId) {
           throw new Error("triage_id is required");
         }
+        const { offset = 0 } = rawParams;
+        if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) {
+          throw new Error("offset must be a non-negative integer");
+        }
         const events = subagentOptions(config, toolCallId, "hardware_triage_report", "Hardware Agent");
         await postSubagentEvent(events, "start", `Fetching hardware report for ${triageId}`);
         try {
           const report = await fetchJson(config, `/api/v1/triage/${encodeURIComponent(triageId)}/report`, { method: "GET" }, 120_000);
-          await postSubagentEvent(events, "complete", compactJson(report));
-          return jsonToolResult(report);
+          const result = reportResult(report, offset);
+          await postSubagentEvent(events, "complete", compactJson(result.details));
+          return result;
         } catch (error) {
           await postSubagentEvent(events, "error", error instanceof Error ? error.message : String(error));
           throw error;
