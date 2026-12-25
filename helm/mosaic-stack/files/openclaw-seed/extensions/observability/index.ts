@@ -137,6 +137,70 @@ async function query(baseUrl: string, promql: string, time?: string, maxSeries =
   return compactResult(payload, maxSeries, 1);
 }
 
+// Keep complete JSON inside the live tool budget, including the labels and query.
+const RANGE_BUDGET = 15_000;
+
+function rangeSummary(series: PrometheusVectorSample) {
+  const samples = series.values ?? (series.value ? [series.value] : []);
+  let low = -1, high = -1, nonFinite = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const value = Number(samples[i][1]);
+    if (!Number.isFinite(value)) {
+      nonFinite++;
+      continue;
+    }
+    if (low < 0 || value < Number(samples[low][1])) low = i;
+    if (high < 0 || value > Number(samples[high][1])) high = i;
+  }
+  const indices = [...new Set([0, low, high, samples.length - 1])]
+    .filter(i => i >= 0 && i < samples.length).sort((a, b) => a - b);
+  const values = indices.map(i => ({ timestamp: samples[i][0], value: parsePromValue(samples[i][1]) }));
+  const first = values[0]?.value ?? null;
+  const last = values.at(-1)?.value ?? null;
+  const min = low >= 0 ? Number(samples[low][1]) : null;
+  const max = high >= 0 ? Number(samples[high][1]) : null;
+  const delta = typeof first === "number" && typeof last === "number" ? last - first : null;
+  return {
+    metric: series.metric, pointCount: samples.length, values,
+    summary: { first, last, min, max, delta: Number.isFinite(delta) ? delta : null, nonFinite },
+  };
+}
+
+function boundedRange(payload: PrometheusResponse, info: {
+  source: string; query: string; start: number; end: number; stepSeconds: number;
+}, maxSeries: number, maxPoints: number) {
+  const series = payload.data?.result ?? [];
+  if (series.length <= maxSeries && series.every(s => (s.values?.length ?? 0) <= maxPoints)) {
+    const full = { ...info, ...compactResult(payload, maxSeries, maxPoints) };
+    if (JSON.stringify(full, null, 2).length <= RANGE_BUDGET) return full;
+  }
+  const rows = series.map(rangeSummary);
+  const spread = ({ summary: s }: ReturnType<typeof rangeSummary>) => (s.max ?? 0) - (s.min ?? 0);
+  rows.sort((a, b) => spread(b) - spread(a) || b.summary.nonFinite - a.summary.nonFinite);
+  const preview = {
+    ...info, resultType: payload.data?.resultType, seriesCount: series.length,
+    summarized: true, truncated: true, omittedSeries: series.length,
+    note: "Largest finite ranges first. Delta is last minus first, without counter reset correction. Narrow the labels or time window for raw samples.",
+    result: [] as typeof rows,
+  };
+  let used = JSON.stringify(preview, null, 2).length;
+  if (used > RANGE_BUDGET) {
+    throw new Error("Range query metadata exceeds the tool budget. Shorten the query.");
+  }
+  for (const row of rows) {
+    if (preview.result.length === maxSeries) break;
+    // Account for four spaces per line inside the array and its separators
+    // without repeatedly serializing the prefix.
+    const lines = JSON.stringify(row, null, 2).split("\n");
+    const cost = lines.reduce((size, line) => size + line.length + 5, 4);
+    if (used + cost > RANGE_BUDGET) continue;
+    used += cost;
+    preview.result.push(row);
+    preview.omittedSeries--;
+  }
+  return preview;
+}
+
 async function queryRange(baseUrl: string, promql: string, rawParams: Record<string, unknown>) {
   const rangeMinutes = boundedNumber(rawParams.rangeMinutes, 60, 1, 10080);
   const stepSeconds = boundedNumber(rawParams.stepSeconds, 60, 5, 3600);
@@ -155,13 +219,7 @@ async function queryRange(baseUrl: string, promql: string, rawParams: Record<str
     end,
     step: stepSeconds,
   });
-  return {
-    query: promql,
-    start,
-    end,
-    stepSeconds,
-    ...compactResult(payload, maxSeries, maxPoints),
-  };
+  return boundedRange(payload, { source: baseUrl, query: promql, start, end, stepSeconds }, maxSeries, maxPoints);
 }
 
 export default definePluginEntry({
@@ -248,7 +306,7 @@ export default definePluginEntry({
     registerTool({
       name: "observability_range_query",
       label: "Metrics Range Query",
-      description: "Run a historical PromQL or MetricsQL range query.",
+      description: "Run a historical range query. Large results summarize endpoints and extrema. Narrow labels or time for all samples.",
       parameters: {
         type: "object",
         additionalProperties: false,
@@ -266,7 +324,7 @@ export default definePluginEntry({
       async execute(_toolCallId: string, rawParams: Record<string, unknown>) {
         const promql = stringParam(rawParams.query);
         if (!promql) throw new Error("query is required");
-        return jsonToolResult({ source: baseUrl, ...(await queryRange(baseUrl, promql, rawParams)) });
+        return jsonToolResult(await queryRange(baseUrl, promql, rawParams));
       },
     });
   },

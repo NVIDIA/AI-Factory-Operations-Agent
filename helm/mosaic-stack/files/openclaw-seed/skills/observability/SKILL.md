@@ -25,7 +25,11 @@ Prefer these tools over shell `curl` when answering questions about historical c
 
 - `observability_metric_names` lists available Prometheus or VictoriaMetrics metrics.
 - `observability_query` runs an instant PromQL or MetricsQL query supported by the configured backend.
-- `observability_range_query` runs a historical range query.
+- `observability_range_query` runs a historical range query. For large fleets, first aggregate
+  by the available node label (e.g. `min by (node) (...)` and `max by (node) (...)`).
+  Then narrow the query to the node, device and incident window. If `summarized`
+  is set, the samples show endpoints and extrema only. Check `omittedSeries`
+  before ruling out any node. A raw endpoint delta does not account for counter resets.
 - `dashboard_list` discovers Grafana datasource names, types, and UIDs and searches dashboards.
 - `dashboard_create` validates explicit panel PromQL, MetricsQL or LogQL, creates a Grafana dashboard, and opens it in the UI Grafana tab.
 - `dashboard_open` opens an existing Grafana dashboard UID in the UI Grafana tab.
