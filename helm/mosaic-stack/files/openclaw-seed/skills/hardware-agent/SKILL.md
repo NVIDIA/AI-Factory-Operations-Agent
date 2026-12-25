@@ -133,6 +133,15 @@ new triage. Call `hardware_triage_status` for that id, then call
 `hardware_triage_report` when the status is complete, and summarize the
 existing report.
 
+Large reports arrive in pages. The first page includes a `summary` with selected
+complete fields. Check `omitted_fields` for fields that did not fit. Missing fields
+are unknown. A summary alone cannot establish a complete read.
+For the same completed triage, pass each
+`next_offset` back as `offset` until `next_offset` is null. Concatenate the
+`report_chunk` strings in order to reconstruct the report JSON. If you cannot
+finish reading the report, disclose which part you reviewed and keep your
+conclusions limited to that evidence.
+
 Tool payload shape:
 
 ```json
