@@ -128,6 +128,27 @@ function jsonToolResult(payload: unknown) {
   };
 }
 
+// Copy whole fields only. Partial evidence or a cropped caveat can reverse the meaning.
+function reportPreview(report: unknown) {
+  const summary: Record<string, unknown> = {};
+  const omitted_fields: string[] = [];
+  if (report && typeof report === "object" && !Array.isArray(report)) {
+    const row = report as Record<string, unknown>;
+    for (const key of [
+      "status", "confidence", "severity", "fault_domain", "root_cause", "fault_summary",
+      "caveats", "affected_components", "recommended_actions", "evidence", "timeline_summary", "timeline",
+    ]) {
+      if (!Object.hasOwn(row, key)) continue;
+      if (JSON.stringify({ ...summary, [key]: row[key] }, null, 2).length <= 5200) {
+        summary[key] = row[key];
+      } else {
+        omitted_fields.push(key);
+      }
+    }
+  }
+  return { summary, omitted_fields };
+}
+
 function reportResult(report: unknown, offset: number) {
   const text = JSON.stringify(report, null, 2);
   if (offset >= text.length || /[\uDC00-\uDFFF]/.test(text[offset])) {
@@ -140,11 +161,15 @@ function reportResult(report: unknown, offset: number) {
   if (offset === 0 && text.length <= budget) {
     return { content: [{ type: "text", text }], details: report };
   }
-  let end = Math.min(offset + budget / 2, text.length);
+  const preview = offset === 0 ? reportPreview(report) : {};
+  const overhead = JSON.stringify({ ...preview, offset, next_offset: text.length,
+    total_chars: text.length, report_chunk: "" }, null, 2).length;
+  let end = Math.min(offset + Math.floor((budget - overhead) / 2), text.length);
   if (end < text.length && /[\uDC00-\uDFFF]/.test(text[end])) {
     end--;
   }
   return jsonToolResult({
+    ...preview,
     offset,
     next_offset: end === text.length ? null : end,
     total_chars: text.length,
@@ -494,7 +519,7 @@ export default definePluginEntry({
     registerTool({
       name: "hardware_triage_report",
       label: "Hardware Triage Report",
-      description: "Fetch a Hardware Agent report. For large reports, concatenate report_chunk strings in order, passing next_offset as offset for the same triage until next_offset is null.",
+      description: "Fetch a Hardware Agent report. Large reports include selected complete fields in the first summary. Check omitted_fields. For the full report, concatenate report_chunk strings in order, passing next_offset as offset for the same triage until next_offset is null.",
       parameters: {
         type: "object",
         additionalProperties: false,

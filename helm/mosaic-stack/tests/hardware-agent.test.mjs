@@ -98,3 +98,14 @@ test("hardware report offsets must be valid positions", async (t) => {
     await assert.rejects(read(offset), /offset/);
   }
 });
+
+test("first-page preview keeps findings and caveats intact and labels omissions", async t => {
+  const report = { status: "done", root_cause: "port", confidence: 0, caveats: ["verify the cable"],
+    evidence: ["x".repeat(30000)], recommended_actions: ["read counters"], timeline_summary: "before reboot" };
+  const read = await reportTool(t, report);
+  const first = (await read()).details;
+  const { evidence, ...rest } = report;
+  assert.deepEqual(first.summary, rest);
+  assert.deepEqual(first.omitted_fields, ["evidence"]);
+  assert.equal((await read(first.next_offset)).details.summary, undefined);
+});
