@@ -10,10 +10,13 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tarfile
 import time
+import zipfile
+import zlib
 from dataclasses import asdict
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
@@ -27,6 +30,8 @@ NV = SKILLS / "analyze-nv-bug-report/scripts"
 SW = SKILLS / "nvos-tech-dump-tools-for-nmx-c/scripts/main.py"
 CORR = SKILLS / "correlation-xid/scripts/correlate.py"
 LIMITS = Limits.load()
+MAX_ARCHIVE_MEMBERS = 4096
+ZIP_INPUTS = (".log", ".txt", ".json", ".yaml", ".yml", ".gz", ".tgz")
 RULES = [
     ("Xid", r"\bNVRM:\s*Xid\s*\(PCI:[^)]+\):\s*(\d+)"),
     ("Mount failed", r"\bFailedMount\b|MountVolume.SetUp failed"),
@@ -96,6 +101,92 @@ def index(path, source, rows, dcgm=False):
                     break
 
 
+def archive_path(name):
+    path = PurePosixPath(name)
+    if (
+        path.is_absolute()
+        or ".." in path.parts
+        or re.match(r"^[a-zA-Z]:", path.as_posix())
+        or re.search(r"[\\\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]", name)
+        or len(name) > 400
+    ):
+        raise ValueError("Unsafe archive path")
+    return path
+
+
+def checked_zip(stream):
+    # ZipFile loads the entire directory before infolist() can check the count.
+    # Use the pinned CPython reader so the same bound applies to ZIP64 directories.
+    end = zipfile._EndRecData(stream)
+    if not end:
+        raise zipfile.BadZipFile("Missing central directory")
+    if end[zipfile._ECD_SIZE] > 8 * MIB:
+        raise ValueError("ZIP directory exceeds 8 MiB")
+    return zipfile.ZipFile(stream)
+
+
+def unpack_zip(archive, staging, source, slots, space):
+    # A ZIP groups ordinary inputs. Member names are evidence labels, never disk paths.
+    files = []
+    skipped = 0
+    seen = set()
+    remaining = min(LIMITS.maxSelectedMiB * MIB, space)
+    try:
+        with archive.open("rb") as stream, checked_zip(stream) as bundle:
+            entries = bundle.infolist()
+            if len(entries) > MAX_ARCHIVE_MEMBERS:
+                raise ValueError("Archive member limit exceeded")
+            if sum(m.file_size for m in entries) > LIMITS.maxArchiveMiB * MIB:
+                raise ValueError("ZIP expansion limit exceeded")
+            for entry in entries:
+                path = archive_path(entry.orig_filename)
+                kind = stat.S_IFMT(entry.external_attr >> 16)
+                if kind and kind != (stat.S_IFDIR if entry.is_dir() else stat.S_IFREG):
+                    raise ValueError("Unsafe or unsupported ZIP member")
+                if entry.flag_bits & 1:
+                    raise ValueError("Use an unencrypted ZIP file.")
+                if entry.is_dir():
+                    continue
+                if path in seen:
+                    raise ValueError("Duplicate archive path")
+                seen.add(path)
+                if (
+                    "__MACOSX" in path.parts
+                    or path.name.startswith("._")
+                    or path.name == ".DS_Store"
+                ):
+                    continue
+                name = path.name.lower()
+                if name.endswith(".zip"):
+                    raise ValueError("Upload nested ZIP files separately.")
+                if not entry.file_size or not name.endswith(ZIP_INPUTS):
+                    skipped += 1
+                    continue
+                if entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                    raise ValueError("Use stored or deflated ZIP files.")
+                if len(files) >= slots:
+                    raise ValueError(
+                        f"Choose at most {LIMITS.maxFiles} files including ZIP contents."
+                    )
+                if entry.file_size > remaining:
+                    raise ValueError("ZIP content or workspace limit exceeded")
+                # The batch compute parser keys reports by the immediate parent name.
+                folder = staging / f"{staging.name}-{len(files) + 1:02}"
+                folder.mkdir()
+                target = folder / "input"
+                with bundle.open(entry) as src, target.open("xb") as dst:
+                    size = copy_bound(src, dst, remaining)
+                if size != entry.file_size:
+                    raise ValueError("Incomplete ZIP member")
+                remaining -= size
+                files.append((target, folder, source + " / " + entry.filename))
+    except (zipfile.BadZipFile, zlib.error, EOFError, UnicodeError) as exc:
+        raise ValueError("Cannot read this ZIP. Check that it is complete.") from exc
+    if not files:
+        raise ValueError("No supported nonempty diagnostic files in this ZIP.")
+    return files, skipped
+
+
 def unpack(archive, staging, source, rows, space=None):
     # Bounded two-pass expansion. Only write recognized logs and identity files.
     tar = staging / "data.tar"
@@ -112,16 +203,10 @@ def unpack(archive, staging, source, rows, space=None):
     found = 0
     with tarfile.open(tar, "r:") as tf:
         for i, m in enumerate(tf):
-            if i >= 4096:
+            if i >= MAX_ARCHIVE_MEMBERS:
                 raise ValueError("Archive member limit exceeded")
-            p = PurePosixPath(m.name)
-            if (
-                p.is_absolute()
-                or ".." in p.parts
-                or "\\" in m.name
-                or len(m.name) > 400
-                or not (m.isdir() or m.isreg())
-            ):
+            p = archive_path(m.name)
+            if not (m.isdir() or m.isreg()):
                 raise ValueError("Unsafe or unsupported archive member")
             if m.isdir():
                 continue
@@ -292,6 +377,9 @@ def process(case, progress):
 
     with TemporaryDirectory(dir=case) as rawtmp:
         tmp = Path(rawtmp)
+        # Reserve one slot per upload, then charge additional files in each ZIP.
+        extra_slots = LIMITS.maxFiles - len(names)
+        has_text = False
         for i, name in enumerate(names):
             if (
                 len(name) > 180
@@ -303,15 +391,32 @@ def process(case, progress):
             f = case / f"file-{i}"
             d = tmp / f"input-{i + 1:02}"
             d.mkdir()
-            if name.lower().endswith((".tar.gz", ".tgz")):
-                switches.append(unpack(f, d, label_source, rows, space()))
-                label = "NVOS"
+            is_zip = name.lower().endswith(".zip")
+            if is_zip:
+                batch, skipped = unpack_zip(
+                    f, d, label_source, extra_slots + 1, space()
+                )
+                extra_slots -= len(batch) - 1
+                types.append(f"ZIP ({len(batch)})")
+                if skipped:
+                    notes.append(
+                        f"File {i + 1}: skipped {skipped} empty or unsupported ZIP entries."
+                    )
             else:
-                label, nv = text_input(f, d, label_source, rows, space())
-                if nv:
-                    gpu.append(nv)
-            types.append(label)
-        if any(t in ("Kubernetes", "DCGM", "Text") for t in types):
+                batch = [(f, d, label_source)]
+            for path, folder, source in batch:
+                if source.lower().endswith((".tar.gz", ".tgz")):
+                    switches.append(unpack(path, folder, source, rows, space()))
+                    label = "NVOS"
+                else:
+                    label, nv = text_input(path, folder, source, rows, space())
+                    if nv:
+                        gpu.append(nv)
+                    else:
+                        has_text = True
+                if not is_zip:
+                    types.append(label)
+        if has_text:
             notes.append(
                 "Kubernetes, DCGM and plain text use local line matching only. Missing matches do not prove health."
             )

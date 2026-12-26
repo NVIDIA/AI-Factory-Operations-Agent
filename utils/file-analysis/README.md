@@ -71,11 +71,11 @@ Configure `modules.ui.fileAnalysis.limits` using unquoted positive integers. The
 
 | Setting | Default | Range | Scope |
 | --- | ---: | ---: | --- |
-| `maxFiles` | 8 | 1–32 | Files per upload. |
+| `maxFiles` | 8 | 1–32 | Files per upload, counting each supported file inside a ZIP instead of the ZIP itself. |
 | `maxUploadMiB` | 64 | 1–8192 | Combined bytes as received, including all files. |
 | `maxExpandedMiB` | 128 | 1–32768 | Expanded size per gzip text file. |
-| `maxArchiveMiB` | 256 | 1–32768 | Expanded tar stream per NVOS archive. |
-| `maxSelectedMiB` | 192 | 1–32768 | Selected NVOS member contents per archive. |
+| `maxArchiveMiB` | 256 | 1–32768 | Total expanded entry sizes per ZIP or expanded tar stream per NVOS archive. |
+| `maxSelectedMiB` | 192 | 1–32768 | Selected member contents per ZIP or NVOS archive. |
 | `maxReportMiB` | 32 | 1–1024 | Per downloadable report. |
 | `parserTimeoutSeconds` | 150 | 1–7200 | Each parser call. |
 | `jobTimeoutSeconds` | 360 | 1–86400 | Entire job once processing starts. |
@@ -132,9 +132,12 @@ Example manifest for a pair of synchronized systems
 
 Use `null` for an unconfirmed offset. The signed offset in minutes is added to switch time and is limited to ±1440. An empty date array leaves the NVOS window unrestricted. Use two ordered ISO dates for a specific NVOS window.
 
+Clients can submit a `.zip` as one input without unpacking it. The worker accepts stored or deflated `.log`, `.txt`, `.json`, `.yaml`, `.yml`, `.gz` and `.tgz` files in subdirectories. Gzip text and NVOS `.tar.gz` or `.tgz` members follow the same parsing, expansion, clock and date rules as separate uploads. A ZIP contributes one `ZIP (count)` entry to `files`; evidence identifies both the original upload and the member path. Empty and unrelated files are skipped. A ZIP with no usable files fails the job.
+
 | Input or resource | Default limit or behavior |
 | --- | --- |
 | Batch | 1–8 files, 64 MiB combined input |
+| ZIP | 4096 entries, 8 MiB central directory, 256 MiB expanded, 192 MiB selected. Reject encrypted or nested ZIPs, unsafe or duplicate paths, links and special files. Member names are labels, not extraction paths. |
 | Plain logs, YAML and JSON | UTF-8 line matching for common Kubernetes, GPU and DCGM signals. No evaluation of configuration or inference of cluster health |
 | Compressed text | 128 MiB expanded per input, 1 MiB per line |
 | NVOS tar.gz or tgz | 256 MiB outer expansion, 4096 members, 192 MiB selected content per archive, 1 MiB per identity file. Reject special files, unsafe paths and duplicate destinations |

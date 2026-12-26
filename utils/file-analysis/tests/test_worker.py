@@ -5,12 +5,14 @@ import gzip
 import io
 import json
 import os
+import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
 import unittest
+import zipfile
 from unittest.mock import patch
 from pathlib import Path
 
@@ -19,6 +21,18 @@ from fixtures import examples
 
 from budget import MIB, Limits, available
 from worker import copy_bound, gate, process, unpack, run_case
+
+TEST_LIMITS = {
+    "maxUploadMiB": 2,
+    "maxExpandedMiB": 4,
+    "maxArchiveMiB": 8,
+    "maxSelectedMiB": 4,
+    "maxReportMiB": 2,
+    "workMiB": 32,
+    "queueMiB": 96,
+    "reserveMiB": 16,
+    "retentionSeconds": 560,
+}
 
 
 class Contract(unittest.TestCase):
@@ -147,6 +161,91 @@ class Contract(unittest.TestCase):
             copy_bound(io.BytesIO(b"x" * 20), io.BytesIO(), 10)
 
 
+class ZipBundle(unittest.TestCase):
+    def analyze(self, entries, *, copies=1, other=False, **limits):
+        with tempfile.TemporaryDirectory(dir="/work") as tmp:
+            case = Path(tmp)
+            names = ["diagnostics.ZIP"] * copies
+            for i in range(copies):
+                with zipfile.ZipFile(case / f"file-{i}", "w", zipfile.ZIP_DEFLATED) as bundle:
+                    for name, data in entries:
+                        bundle.writestr(name, data)
+            if other:
+                names.append("kubelet.log")
+                (case / f"file-{copies}").write_text("FailedMount\n")
+            (case / "input.json").write_text(
+                json.dumps(dict(names=names, mode="baseline", offset=0))
+            )
+            with patch("worker.LIMITS", Limits(**(TEST_LIMITS | limits))):
+                run_case(case)
+            self.assertFalse(list(case.glob("file-*")))
+            self.assertFalse(list(case.glob("tmp*")))
+            status = json.loads((case / "status.json").read_text())
+            if status["state"] == "error":
+                self.assertFalse((case / "reports").exists())
+            return status
+
+    def test_mixed_batch_preserves_evidence_and_correlation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            samples = Path(tmp)
+            examples(samples)
+            entries = [
+                ("node/" + p.name, p.read_bytes())
+                for p in sorted(samples.iterdir())
+                if p.name != "kubelet.log"
+            ]
+        entries.extend(
+            [
+                ("node/", b""),
+                ("__MACOSX/node/._events.json", b"\0metadata"),
+                ("node/extra.png", b"\0image"),
+            ]
+        )
+        result = self.analyze(entries, other=True)
+        self.assertEqual(result["state"], "ready", result.get("error"))
+        self.assertEqual(result["files"], ["ZIP (5)", "Text"])
+        self.assertEqual(result["matches"]["switch"], 1)
+        self.assertEqual(len(result["reports"]), 4)
+        sources = {e["source"] for e in result["evidence"]}
+        self.assertIn("diagnostics.ZIP / node/events.json", sources)
+        self.assertIn("diagnostics.ZIP / node/nvidia-bug-report.log.gz", sources)
+        self.assertIn("kubelet.log", sources)
+
+    def test_two_bundles_with_the_same_compute_filename(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            samples = Path(tmp)
+            examples(samples)
+            node = samples / "nvidia-bug-report.log.gz"
+            result = self.analyze([(node.name, node.read_bytes())], copies=2)
+        self.assertEqual(result["state"], "ready", result.get("error"))
+        self.assertEqual(sum("compute" in r["name"] for r in result["reports"]), 2)
+        self.assertEqual(len({e["source"] for e in result["evidence"]}), 2)
+
+    def test_reject_invalid_members_without_publishing_partial_results(self):
+        link = zipfile.ZipInfo("link.log")
+        link.external_attr = stat.S_IFLNK << 16
+        for name in [
+            "../a.log", "/a.log", "C:/a.log", "dir\\a.log", link, "a/./b.log", "more.zip"
+        ]:
+            with self.subTest(name=name):
+                result = self.analyze([("a/b.log", b"FailedMount\n"), (name, b"text")])
+                self.assertEqual(result["state"], "error")
+        for entries in [[], [("empty.log", b"")], [("image.png", b"image")]]:
+            with self.subTest(entries=entries):
+                self.assertIn("No supported", self.analyze(entries)["error"])
+
+    def test_zip_shares_limits_with_other_inputs(self):
+        part = b"x" * (MIB // 2) + b"\n"
+        entries = [("one.log", part), ("two.log", part)]
+        for key in ["maxArchiveMiB", "maxSelectedMiB"]:
+            with self.subTest(key=key):
+                self.assertIn("limit", self.analyze(entries, **{key: 1})["error"])
+        self.assertIn("file", self.analyze(entries, other=True, maxFiles=2)["error"])
+        compressed = gzip.compress(part * 2)
+        result = self.analyze([("report.log.gz", compressed)], maxExpandedMiB=1)
+        self.assertIn("Expanded file limit", result["error"])
+
+
 class Budgets(unittest.TestCase):
     def test_relationships(self):
         for values in [
@@ -270,19 +369,7 @@ class Queue(unittest.TestCase):
                 os.environ,
                 MOSAIC_FILE_ANALYSIS_ENABLED="true",
                 MOSAIC_FILE_ROOT=str(root),
-                MOSAIC_FILE_ANALYSIS_LIMITS=json.dumps(
-                    {
-                        "maxUploadMiB": 2,
-                        "maxExpandedMiB": 4,
-                        "maxArchiveMiB": 8,
-                        "maxSelectedMiB": 4,
-                        "maxReportMiB": 2,
-                        "workMiB": 32,
-                        "queueMiB": 96,
-                        "reserveMiB": 16,
-                        "retentionSeconds": 560,
-                    }
-                ),
+                MOSAIC_FILE_ANALYSIS_LIMITS=json.dumps(TEST_LIMITS),
             )
             child = subprocess.Popen([sys.executable, "-B", "worker.py"], env=env)
             try:
