@@ -1,0 +1,75 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="500" viewBox="0 0 1060 500" role="img" aria-labelledby="title desc">
+  <title id="title">How an offline diagnostic job becomes an evidence report</title>
+  <desc id="desc">An authenticated client queues a job. Validation routes bug reports to compute parsing, NVOS dumps to fabric parsing, and Kubernetes logs and DCGM to a line index. One common chassis and a confirmed offset allow a time match. Otherwise the report explains the skipped correlation. The client checks ownership on every download.</desc>
+  <metadata><![CDATA[
+flowchart LR
+    U[Authenticated client] -->|atomic enqueue| Q[(Pod-local job directory)]
+    Q --> P[Bounded input validation]
+    P -->|bug report| C[Compute reports]
+    P -->|NVOS dump| S[Fabric reports]
+    P -->|Kubernetes, DCGM, text| E[Line evidence]
+    C --> G{One shared chassis and explicit clock offset?}
+    S --> G
+    G -->|yes| T[Time correlation, plus or minus 120 s]
+    G -->|no| N[Explain skipped correlation]
+    T --> R[Reports and evidence JSON]
+    N --> R
+    E --> R
+    R -->|authorized reads only| U
+  ]]></metadata>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M0 0 8 4 0 8Z" fill="#576775"/>
+    </marker>
+    <style>
+      text { font-family: Arial, Helvetica, sans-serif; fill: #202d38; font-size: 17px; text-anchor: middle; }
+      .head { font-size: 18px; font-weight: 700; }
+      .sub { font-size: 15px; fill: #465866; }
+      .route { fill: none; stroke: #576775; stroke-width: 2; marker-end: url(#arrow); }
+    </style>
+  </defs>
+  <rect width="1060" height="500" rx="14" fill="#fff"/>
+  <rect x="226" y="22" width="808" height="408" rx="14" fill="#f4f6f8" stroke="#cbd5df"/>
+  <text x="630" y="54" class="head">Pod-local processing</text>
+  <g fill="#fff" stroke="#a3b3c0" stroke-width="1.5">
+    <rect x="20" y="118" width="172" height="92" rx="8"/>
+    <rect x="252" y="118" width="166" height="92" rx="8"/>
+    <rect x="490" y="82" width="200" height="66" rx="8"/>
+    <rect x="490" y="184" width="200" height="66" rx="8"/>
+    <rect x="490" y="322" width="200" height="66" rx="8"/>
+    <rect x="750" y="82" width="254" height="168" rx="8"/>
+    <rect x="750" y="322" width="254" height="66" rx="8" fill="#eff7e2" stroke="#6d9a28"/>
+  </g>
+  <g class="route">
+    <path d="M192 164H252"/>
+    <path d="M418 164H450V115H490"/>
+    <path d="M450 164V217H490"/>
+    <path d="M450 217V355H490"/>
+    <path d="M690 115H750"/>
+    <path d="M690 217H750"/>
+    <path d="M690 355H750"/>
+    <path d="M877 250V322"/>
+    <path d="M877 388V461H106V210"/>
+  </g>
+  <text x="106" y="155" class="head">Authenticated</text>
+  <text x="106" y="181" class="head">client</text>
+  <text x="335" y="155" class="head">Job queue</text>
+  <text x="335" y="181" class="sub">Validate inputs</text>
+  <text x="590" y="110" class="head">Compute report</text>
+  <text x="590" y="133" class="sub">GPU bug report</text>
+  <text x="590" y="212" class="head">Fabric report</text>
+  <text x="590" y="235" class="sub">NVOS dump</text>
+  <text x="590" y="350" class="head">Line evidence</text>
+  <text x="590" y="373" class="sub">Kubernetes, DCGM, text</text>
+  <text x="877" y="113" class="head">Time correlation</text>
+  <text x="877" y="140">One shared chassis</text>
+  <text x="877" y="162">and a confirmed offset?</text>
+  <path d="M774 177H980" stroke="#cbd5df"/>
+  <text x="877" y="201" class="sub">Yes · match within ±120 s</text>
+  <text x="877" y="226" class="sub">No · record the reason</text>
+  <text x="877" y="350" class="head">Reports and evidence</text>
+  <text x="877" y="373" class="sub">Markdown, JSON, optional CSV</text>
+  <text x="491" y="486" class="sub">Check session and job ownership before each download</text>
+</svg>

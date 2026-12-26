@@ -1,0 +1,9 @@
+*
+!worker/
+!verify.py
+!vendor/
+vendor/*
+!vendor/logparser/
+!vendor/python/
+**/__pycache__/
+**/*.pyc
