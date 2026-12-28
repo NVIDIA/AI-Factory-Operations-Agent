@@ -257,6 +257,7 @@
           "editEnabled": {{ .Values.modules.edit.enabled }},
           "hitl": {{ .Values.modules.edit.hitl }},
           "approvalTimeoutMs": {{ .Values.modules.edit.approvalTimeoutMs }},
+          "toolOutputBudget": {{ .Values.openclaw.toolOutputBudget | toJson }},
           "mcpToolPolicies": {
             {{- $firstPolicy := true -}}
             {{- range $name, $config := .Values.managedMcpServers.servers -}}

@@ -73,6 +73,30 @@ test("startup-loads the automation read-only guard", () => {
   assert.doesNotMatch(runtime, /cp \/seed\/(?:bcm|kubernetes)-policy\.ts/);
 });
 
+test("ships the OpenClaw tool output middleware and configurable limits", () => {
+  const seed = render("--show-only", "templates/openclaw-seed-configmap.yaml");
+  const manifest = JSON.parse(configMapBlock(seed, "automation-guard.openclaw.plugin.json"));
+  assert.deepEqual(manifest.contracts.agentToolResultMiddleware, ["openclaw"]);
+  assert.match(configMapBlock(seed, "automation-guard.tool-output.ts"), /export function createToolOutputBudget/);
+  const readBudget = yaml => JSON.parse(configMapBlock(yaml, "openclaw.json"))
+    .plugins.entries["automation-guard"].config.toolOutputBudget;
+  assert.deepEqual(readBudget(seed), { enabled: true, maxResultChars: 12000, maxAttemptChars: 96000 });
+  const custom = render("--show-only", "templates/openclaw-seed-configmap.yaml",
+    "--set", "openclaw.toolOutputBudget.enabled=false,openclaw.toolOutputBudget.maxResultChars=4096");
+  assert.deepEqual(readBudget(custom), { enabled: false, maxResultChars: 4096, maxAttemptChars: 96000 });
+  const runtime = render("--show-only", "templates/openclaw.yaml");
+  assert.match(runtime, /cp \/seed\/automation-guard\.tool-output\.ts .*\/automation-guard\/tool-output\.ts/);
+});
+
+test("rejects malformed output budgets before deploying the guard", () => {
+  for (const setting of ["enabled=maybe", "maxResultChars=511", "maxAttemptChars=2000", "maxResultChars=1.2"]) {
+    const result = spawnSync("helm", ["template", "mosaic", chart, "--set", "openclaw.toolOutputBudget." + setting],
+      { encoding: "utf8" });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /openclaw\.toolOutputBudget/);
+  }
+});
+
 function render(...args) {
   return execFileSync("helm", ["template", "mosaic", chart, "--namespace", "mosaic-test", ...args], {
     encoding: "utf8",

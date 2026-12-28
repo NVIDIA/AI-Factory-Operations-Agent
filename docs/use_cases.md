@@ -1,5 +1,26 @@
 # AI Factory Operations Agent Use Cases
 
+## Working with large sandbox logs
+
+Start with a file inventory, filter each source separately, then request small
+line ranges around relevant events. A preview can omit the only matching event.
+Verify the source and line range before concluding an event is absent.
+
+The chart limits the text returned to the model by OpenClaw's `read`, `exec`
+and `process` tools. The defaults under `openclaw.toolOutputBudget` are
+`enabled: true`, `maxResultChars: 12000` and `maxAttemptChars: 96000`.
+Limits count UTF-16 code units across text blocks. Oversized results show a
+marked gap between the beginning and end. When at most a quarter of the
+allowance remains, previews shrink to 512 characters for follow-up checks.
+Once the allowance is spent, only a fixed notice replaces further text.
+If a command changed state, verify the outcome independently before retrying it.
+
+Adjust both limits for the model and workload, or set
+`openclaw.toolOutputBudget.enabled=false` to disable the reducer. Each embedded
+runtime attempt has its own allowance, including retries. The limits exclude
+fixed exhaustion notices, media, other tools, prior messages and model output.
+They do not measure tokens, limit tool execution time or cancel a running job.
+
 ## Tenant
 
 ### Use Case 1. Failed Slurm Training Job RCA
