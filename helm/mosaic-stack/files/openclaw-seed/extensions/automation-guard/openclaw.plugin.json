@@ -1,7 +1,8 @@
 {
   "id": "automation-guard",
   "contracts": {
-    "trustedToolPolicies": ["session-access"]
+    "trustedToolPolicies": ["session-access"],
+    "agentToolResultMiddleware": ["openclaw"]
   },
   "activation": {
     "onStartup": true
@@ -26,6 +27,16 @@
       "approvalTimeoutMs": {
         "type": "number",
         "minimum": 1000
+      },
+      "toolOutputBudget": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["enabled", "maxResultChars", "maxAttemptChars"],
+        "properties": {
+          "enabled": { "type": "boolean" },
+          "maxResultChars": { "type": "integer", "minimum": 512 },
+          "maxAttemptChars": { "type": "integer", "minimum": 512 }
+        }
       },
       "mcpToolPolicies": {
         "type": "object",

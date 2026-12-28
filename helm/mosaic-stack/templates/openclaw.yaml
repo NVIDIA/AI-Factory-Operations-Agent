@@ -168,6 +168,7 @@ spec:
               cp /seed/diagnostic-policy.ts /home/node/.openclaw/extensions/diagnostic-policy.ts
               cp /seed/automation-guard.index.ts /home/node/.openclaw/extensions/automation-guard/index.ts
               cp /seed/automation-guard.slack-approval.ts /home/node/.openclaw/extensions/automation-guard/slack-approval.ts
+              cp /seed/automation-guard.tool-output.ts /home/node/.openclaw/extensions/automation-guard/tool-output.ts
               cp /seed/automation-guard.openclaw.plugin.json /home/node/.openclaw/extensions/automation-guard/openclaw.plugin.json
               cp /seed/automation-guard.package.json /home/node/.openclaw/extensions/automation-guard/package.json
               cp /seed/mutation-ledger.ts /home/node/.openclaw/extensions/mutation-ledger.ts

@@ -16,6 +16,7 @@ import {
   toolRequiresEdit,
 } from "../automation-context.ts";
 import { installSlackApprovalBroker } from "./slack-approval.ts";
+import { createToolOutputBudget, type ToolOutputBudget } from "./tool-output.ts";
 
 export default definePluginEntry({
   id: "automation-guard",
@@ -37,6 +38,10 @@ export default definePluginEntry({
       ? pluginConfig.approvalTimeoutMs
       : 120_000;
     configureMcpToolPolicies(pluginConfig.mcpToolPolicies);
+    const budget = pluginConfig.toolOutputBudget as ToolOutputBudget | undefined;
+    if (budget?.enabled) {
+      api.registerAgentToolResultMiddleware(createToolOutputBudget(budget), { runtimes: ["openclaw"] });
+    }
     const slackEditUserIds = Array.isArray(pluginConfig.slackEditUserIds)
       ? pluginConfig.slackEditUserIds.filter((id): id is string => typeof id === "string" && id.length > 0)
       : [];

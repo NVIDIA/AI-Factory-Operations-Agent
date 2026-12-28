@@ -1,6 +1,22 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+{{- if and .Values.modules.execution.enabled .Values.openclaw.enabled -}}
+{{- $budget := .Values.openclaw.toolOutputBudget -}}
+{{- if not (kindIs "bool" $budget.enabled) -}}
+{{- fail "openclaw.toolOutputBudget.enabled must be a boolean" -}}
+{{- end -}}
+{{- range $key := list "maxResultChars" "maxAttemptChars" -}}
+{{- $value := index $budget $key -}}
+{{- if or (not (regexMatch "^[0-9]+$" (toJson $value))) (lt (int $value) 512) -}}
+{{- fail (printf "openclaw.toolOutputBudget.%s must be an integer of at least 512" $key) -}}
+{{- end -}}
+{{- end -}}
+{{- if lt (int $budget.maxAttemptChars) (int $budget.maxResultChars) -}}
+{{- fail "openclaw.toolOutputBudget.maxAttemptChars must be at least maxResultChars" -}}
+{{- end -}}
+{{- end -}}
+
 {{- if eq .Values.bcmMcp.mode "external" -}}
 {{- if .Values.bcmMcp.enabled -}}
 {{- fail "bcmMcp.mode=external requires bcmMcp.enabled=false; the MCP server is operated independently" -}}
